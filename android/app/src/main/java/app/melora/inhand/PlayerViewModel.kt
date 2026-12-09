@@ -2,6 +2,7 @@ package app.melora.inhand
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -24,6 +25,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import uniffi.melora_ffi.MeloraException
 import uniffi.melora_ffi.TrackInfo
 
@@ -38,6 +41,16 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     var searching by mutableStateOf(false)
         private set
     var message by mutableStateOf<String?>(null)
+        private set
+
+    // Home and library
+    var recommendations by mutableStateOf<List<TrackInfo>>(emptyList())
+        private set
+    var loadingRecommendations by mutableStateOf(false)
+        private set
+    var likedTracks by mutableStateOf<List<TrackInfo>>(emptyList())
+        private set
+    var playlists by mutableStateOf<Map<String, List<TrackInfo>>>(emptyMap())
         private set
 
     // Playback (mirrors the MediaController)
@@ -73,6 +86,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        loadLibrary()
+        loadRecommendations()
         val context = getApplication<Application>()
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
@@ -138,6 +153,119 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         message = null
     }
 
+    fun showLibraryMessage() {
+        message = "Open Library to create a playlist"
+    }
+
+    private fun loadRecommendations() {
+        viewModelScope.launch {
+            loadingRecommendations = true
+            try {
+                recommendations = withContext(Dispatchers.IO) { engine.search("popular songs") }
+            } catch (_: MeloraException) {
+                // Keep the home screen useful if the service is temporarily offline.
+            } finally {
+                loadingRecommendations = false
+            }
+        }
+    }
+
+    fun refreshRecommendations() {
+        if (!loadingRecommendations) loadRecommendations()
+    }
+
+    fun isLiked(id: String): Boolean = likedTracks.any { it.id == id }
+
+    fun toggleLiked(track: TrackInfo) {
+        likedTracks = if (isLiked(track.id)) likedTracks.filterNot { it.id == track.id }
+        else listOf(track) + likedTracks
+        saveLibrary()
+    }
+
+    fun createPlaylist(name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        if (playlists.keys.any { it.equals(clean, ignoreCase = true) }) {
+            message = "A playlist with that name already exists"
+            return
+        }
+        playlists = playlists + (clean to emptyList())
+        saveLibrary()
+    }
+
+    fun addToPlaylist(name: String, track: TrackInfo) {
+        val currentTracks = playlists[name] ?: return
+        if (currentTracks.any { it.id == track.id }) {
+            message = "Already in $name"
+            return
+        }
+        playlists = playlists + (name to (currentTracks + track))
+        saveLibrary()
+        message = "Added to $name"
+    }
+
+    fun removeFromPlaylist(name: String, track: TrackInfo) {
+        playlists = playlists + (name to (playlists[name].orEmpty().filterNot { it.id == track.id }))
+        saveLibrary()
+    }
+
+    fun deletePlaylist(name: String) {
+        playlists = playlists - name
+        saveLibrary()
+    }
+
+    private fun loadLibrary() {
+        val prefs = getApplication<Application>().getSharedPreferences("melora_library", Context.MODE_PRIVATE)
+        likedTracks = decodeTracks(prefs.getString("liked", null))
+        val encoded = prefs.getString("playlists", null) ?: return
+        runCatching {
+            val source = JSONObject(encoded)
+            playlists = buildMap {
+                source.keys().forEach { name -> put(name, decodeTracks(source.optString(name))) }
+            }
+        }
+    }
+
+    private fun saveLibrary() {
+        val encodedPlaylists = JSONObject()
+        playlists.forEach { (name, tracks) -> encodedPlaylists.put(name, encodeTracks(tracks)) }
+        getApplication<Application>().getSharedPreferences("melora_library", Context.MODE_PRIVATE)
+            .edit()
+            .putString("liked", encodeTracks(likedTracks).toString())
+            .putString("playlists", encodedPlaylists.toString())
+            .apply()
+    }
+
+    private fun encodeTracks(tracks: List<TrackInfo>) = JSONArray().apply {
+        tracks.forEach { track ->
+            put(JSONObject().apply {
+                put("id", track.id)
+                put("title", track.title)
+                put("artist", track.artist)
+                put("duration", track.durationSecs?.toLong() ?: JSONObject.NULL)
+                put("art", track.artUrl)
+            })
+        }
+    }
+
+    private fun decodeTracks(json: String?): List<TrackInfo> {
+        if (json.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val array = JSONArray(json)
+            List(array.length()) { i ->
+                val row = array.getJSONObject(i)
+                val duration = row.optLong("duration", -1L).takeIf { it >= 0L }?.toUInt()
+                TrackInfo(
+                    id = row.optString("id"),
+                    title = row.optString("title"),
+                    artist = row.optString("artist"),
+                    durationSecs = duration,
+                    artUrl = row.optString("art"),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
     // ---- playback ----
 
     /** Plays [t] now and fills the queue with what YouTube Music would play next. */
@@ -190,6 +318,13 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun removeFromQueue(index: Int) {
         controller?.removeMediaItem(index)
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val c = controller ?: return
+        if (fromIndex in 0 until c.mediaItemCount && toIndex in 0 until c.mediaItemCount && fromIndex != toIndex) {
+            c.moveMediaItem(fromIndex, toIndex)
+        }
     }
 
     fun toggleShuffle() {

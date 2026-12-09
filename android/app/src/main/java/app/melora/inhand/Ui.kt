@@ -5,7 +5,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -31,15 +35,22 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
@@ -56,33 +67,48 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.media3.common.Player
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
 import uniffi.melora_ffi.TrackInfo
 
 @Composable
 fun MeloraRoot(vm: PlayerViewModel) {
     var expanded by rememberSaveable { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var libraryRoute by rememberSaveable { mutableStateOf("library") }
+    var selectedPlaylist by rememberSaveable { mutableStateOf("") }
     val snackbar = remember { SnackbarHostState() }
 
-    BackHandler(enabled = expanded) { expanded = false }
+    BackHandler(enabled = expanded || (tab == 1 && libraryRoute != "library")) {
+        if (expanded) expanded = false else libraryRoute = "library"
+    }
     LaunchedEffect(vm.message) {
         vm.message?.let {
             snackbar.showSnackbar(it)
@@ -94,9 +120,19 @@ fun MeloraRoot(vm: PlayerViewModel) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbar) },
-            bottomBar = { if (vm.current != null) MiniPlayer(vm) { expanded = true } },
+            bottomBar = {
+                Column {
+                    if (vm.current != null) MiniPlayer(vm) { expanded = true }
+                    MainNavigation(tab) { tab = it; if (it == 1) libraryRoute = "library" }
+                }
+            },
         ) { pad ->
-            SearchScreen(vm, Modifier.padding(pad))
+            if (tab == 0) HomeScreen(vm, Modifier.padding(pad)) else LibraryScreen(
+                vm, Modifier.padding(pad), libraryRoute, selectedPlaylist,
+                onOpenLiked = { libraryRoute = "liked" },
+                onOpenPlaylist = { selectedPlaylist = it; libraryRoute = "playlist" },
+                onBack = { libraryRoute = "library" },
+            )
         }
 
         AnimatedVisibility(
@@ -109,39 +145,89 @@ fun MeloraRoot(vm: PlayerViewModel) {
     }
 }
 
-// ---------------------------------------------------------------- search
+// ------------------------------------------------------- home and library
 
 @Composable
-private fun SearchScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
+private fun MainNavigation(selected: Int, onSelect: (Int) -> Unit) {
+    NavigationBar(containerColor = Color(0xE6101016), tonalElevation = 0.dp) {
+        NavigationBarItem(selected == 0, { onSelect(0) }, icon = { Icon(Icons.Filled.Home, null) }, label = { Text("Home") })
+        NavigationBarItem(selected == 1, { onSelect(1) }, icon = { Icon(Icons.Filled.LibraryMusic, null) }, label = { Text("Library") })
+    }
+}
+
+@Composable
+private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
     val focus = LocalFocusManager.current
-    Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = vm.query,
-            onValueChange = vm::onQueryChange,
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            shape = RoundedCornerShape(28.dp),
-            placeholder = { Text("Search songs or artists") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            trailingIcon = {
-                if (vm.searching) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            },
-        )
-        if (vm.results.isEmpty() && vm.query.isBlank()) {
-            Idle()
-        } else {
-            LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
-                items(vm.results, key = { it.id }) { t ->
-                    TrackRow(
-                        t,
-                        onPlay = {
-                            focus.clearFocus()
-                            vm.play(t)
-                        },
-                        onPlayNext = { vm.playNext(t) },
-                        onEnqueue = { vm.enqueue(t) },
-                    )
+    Box(modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF21141F), Color(0xFF111117), Color(0xFF0E0E12)))))
+        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Good music,\nright here.", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    Text("Your next favorite is a play away", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Box(Modifier.size(48.dp).clip(CircleShape).background(Brush.linearGradient(listOf(MeloraPink, Color(0xFF9A66FF)))), contentAlignment = Alignment.Center) {
+                    Text("M", color = Color.White, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleLarge)
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            OutlinedTextField(
+                value = vm.query,
+                onValueChange = vm::onQueryChange,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                shape = RoundedCornerShape(22.dp),
+                placeholder = { Text("Search songs, artists, albums") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = { if (vm.searching) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) },
+            )
+            if (vm.query.isNotBlank()) {
+                Text("Search results", Modifier.padding(top = 20.dp, bottom = 6.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                LazyColumn(contentPadding = PaddingValues(bottom = 12.dp)) {
+                    items(vm.results, key = { it.id }) { t ->
+                        TrackRow(vm, t, onPlay = { focus.clearFocus(); vm.play(t) }, onPlayNext = { vm.playNext(t) }, onEnqueue = { vm.enqueue(t) })
+                    }
+                    if (!vm.searching && vm.results.isEmpty()) item { EmptyHint("No songs found", "Try another artist or song title") }
+                }
+            } else {
+                LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
+                    item {
+                        Spacer(Modifier.height(18.dp))
+                        GlassCard(Modifier.fillMaxWidth(), onClick = { vm.refreshRecommendations() }) {
+                            Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("MADE FOR YOUR MOMENT", color = MeloraPink, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.height(7.dp))
+                                    Text("Find your\nnext repeat", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.height(6.dp))
+                                    Text("Fresh picks from YouTube Music", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Box(Modifier.size(86.dp).clip(RoundedCornerShape(24.dp)).background(Brush.linearGradient(listOf(Color(0x66FF4D8D), Color(0x553E75FF)))), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Filled.MusicNote, null, tint = Color.White, modifier = Modifier.size(42.dp))
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        Row(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Recommended", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                Text("Popular songs to get you started", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(onClick = { vm.refreshRecommendations() }) { Text("Refresh") }
+                        }
+                    }
+                    if (vm.loadingRecommendations && vm.recommendations.isEmpty()) {
+                        item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = MeloraPink) } }
+                    } else if (vm.recommendations.isEmpty()) {
+                        item { EmptyHint("Recommendations are unavailable", "Check your connection and tap Refresh") }
+                    } else {
+                        items(vm.recommendations, key = { "rec-${it.id}" }) { t ->
+                            TrackRow(vm, t, onPlay = { vm.play(t) }, onPlayNext = { vm.playNext(t) }, onEnqueue = { vm.enqueue(t) })
+                        }
+                    }
                 }
             }
         }
@@ -149,27 +235,130 @@ private fun SearchScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun Idle() {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                "Melora",
-                style = MaterialTheme.typography.displaySmall,
-                color = MeloraPink,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text("Search for a song to start", color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun GlassCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
+    Surface(
+        modifier = modifier.then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        color = Color.White.copy(alpha = 0.055f),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+        tonalElevation = 0.dp,
+    ) { content() }
+}
+
+@Composable
+private fun EmptyHint(title: String, detail: String) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun LibraryScreen(
+    vm: PlayerViewModel,
+    modifier: Modifier,
+    route: String,
+    playlistName: String,
+    onOpenLiked: () -> Unit,
+    onOpenPlaylist: (String) -> Unit,
+    onBack: () -> Unit,
+) {
+    var showCreate by rememberSaveable { mutableStateOf(false) }
+    var playlistToDelete by remember { mutableStateOf<String?>(null) }
+    var newName by rememberSaveable { mutableStateOf("") }
+    if (showCreate) AlertDialog(
+        onDismissRequest = { showCreate = false },
+        title = { Text("New playlist") },
+        text = { OutlinedTextField(value = newName, onValueChange = { newName = it }, singleLine = true, label = { Text("Playlist name") }) },
+        confirmButton = { TextButton(enabled = newName.isNotBlank(), onClick = { vm.createPlaylist(newName); newName = ""; showCreate = false }) { Text("Create") } },
+        dismissButton = { TextButton(onClick = { showCreate = false }) { Text("Cancel") } },
+    )
+    playlistToDelete?.let { name -> AlertDialog(
+        onDismissRequest = { playlistToDelete = null },
+        title = { Text("Delete playlist?") },
+        text = { Text("“$name” and its saved list will be removed.") },
+        confirmButton = { TextButton(onClick = { vm.deletePlaylist(name); playlistToDelete = null }) { Text("Delete") } },
+        dismissButton = { TextButton(onClick = { playlistToDelete = null }) { Text("Cancel") } },
+    ) }
+    val detail = route != "library"
+    val tracks = when (route) { "liked" -> vm.likedTracks; "playlist" -> vm.playlists[playlistName].orEmpty(); else -> emptyList() }
+    Column(modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (detail) IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, contentDescription = "Back") }
+            Column(Modifier.weight(1f)) {
+                Text(if (!detail) "Your library" else if (route == "liked") "Liked songs" else playlistName, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(if (!detail) "Your music, kept close" else "${tracks.size} songs", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (!detail) IconButton(onClick = { showCreate = true }) { Icon(Icons.Filled.Add, contentDescription = "Create playlist", tint = MeloraPink) }
+        }
+        if (!detail) {
+            LazyColumn(contentPadding = PaddingValues(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item {
+                    GlassCard(Modifier.fillMaxWidth(), onClick = onOpenLiked) {
+                        Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(58.dp).clip(RoundedCornerShape(16.dp)).background(Brush.linearGradient(listOf(MeloraPink, Color(0xFF8D6BFF)))), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.Favorite, null, tint = Color.White, modifier = Modifier.size(28.dp))
+                            }
+                            Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                                Text("Liked songs", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text("${vm.likedTracks.size} songs", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Icon(Icons.Filled.PlaylistAdd, contentDescription = "Open liked songs", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                item {
+                    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Playlists", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        TextButton(onClick = { showCreate = true }) { Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp)); Text("Create") }
+                    }
+                }
+                if (vm.playlists.isEmpty()) item { EmptyHint("No playlists yet", "Create one, then add songs from any track menu") }
+                items(vm.playlists.keys.toList(), key = { it }) { name ->
+                    var menu by remember { mutableStateOf(false) }
+                    GlassCard(Modifier.fillMaxWidth(), onClick = { onOpenPlaylist(name) }) {
+                        Row(Modifier.padding(start = 15.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .07f)), contentAlignment = Alignment.Center) { Icon(Icons.Filled.MusicNote, null, tint = MeloraPink) }
+                            Column(Modifier.weight(1f).padding(start = 13.dp)) {
+                                Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                                Text("${vm.playlists[name].orEmpty().size} songs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Box {
+                                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Playlist options") }
+                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    DropdownMenuItem(text = { Text("Open") }, onClick = { menu = false; onOpenPlaylist(name) })
+                                    DropdownMenuItem(text = { Text("Delete playlist") }, onClick = { menu = false; playlistToDelete = name })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            if (tracks.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { if (tracks.isNotEmpty()) vm.play(tracks.first()) }) {
+                    Icon(painterResource(R.drawable.ic_melora_play_arrow), contentDescription = null, modifier = Modifier.size(18.dp)); Text("  Play all")
+                }
+            }
+            LazyColumn(contentPadding = PaddingValues(bottom = 20.dp)) {
+                if (tracks.isEmpty()) item { EmptyHint(if (route == "liked") "Songs you like will show up here" else "This playlist is empty", if (route == "liked") "Tap the heart on a song to save it" else "Add tracks from the Home tab") }
+                items(tracks, key = { it.id }) { track ->
+                    TrackRow(vm, track, onPlay = { vm.play(track) }, onPlayNext = { vm.playNext(track) }, onEnqueue = { vm.enqueue(track) }, onRemove = if (route == "playlist") ({ vm.removeFromPlaylist(playlistName, track) }) else null)
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun TrackRow(
+    vm: PlayerViewModel,
     t: TrackInfo,
     onPlay: () -> Unit,
     onPlayNext: () -> Unit,
     onEnqueue: () -> Unit,
+    onRemove: (() -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(
@@ -204,6 +393,14 @@ private fun TrackRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        IconButton(onClick = { vm.toggleLiked(t) }) {
+            Icon(
+                if (vm.isLiked(t.id)) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                contentDescription = if (vm.isLiked(t.id)) "Unlike" else "Like",
+                tint = if (vm.isLiked(t.id)) MeloraPink else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        }
         Box {
             IconButton(onClick = { menu = true }) {
                 Icon(Icons.Filled.MoreVert, contentDescription = "More")
@@ -223,6 +420,18 @@ private fun TrackRow(
                         onEnqueue()
                     },
                 )
+                DropdownMenuItem(
+                    text = { Text(if (vm.isLiked(t.id)) "Remove from liked songs" else "Add to liked songs") },
+                    onClick = { menu = false; vm.toggleLiked(t) },
+                )
+                if (vm.playlists.isEmpty()) {
+                    DropdownMenuItem(text = { Text("Create a playlist in Library") }, onClick = { menu = false; vm.showLibraryMessage() })
+                } else {
+                    vm.playlists.keys.forEach { name ->
+                        DropdownMenuItem(text = { Text("Add to $name") }, onClick = { menu = false; vm.addToPlaylist(name, t) })
+                    }
+                }
+                if (onRemove != null) DropdownMenuItem(text = { Text("Remove from playlist") }, onClick = { menu = false; onRemove() })
             }
         }
     }
@@ -284,12 +493,12 @@ private fun MiniPlayer(vm: PlayerViewModel, onOpen: () -> Unit) {
                 }
                 IconButton(onClick = vm::togglePlay) {
                     Icon(
-                        if (vm.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        painterResource(if (vm.playing) R.drawable.ic_melora_pause else R.drawable.ic_melora_play_arrow),
                         contentDescription = if (vm.playing) "Pause" else "Play",
                     )
                 }
                 IconButton(onClick = vm::next) {
-                    Icon(Icons.Filled.SkipNext, contentDescription = "Next")
+                    Icon(painterResource(R.drawable.ic_melora_skip_next), contentDescription = "Next")
                 }
             }
         }
@@ -382,14 +591,14 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
             ) {
                 IconButton(onClick = vm::toggleShuffle) {
                     Icon(
-                        Icons.Filled.Shuffle,
+                        painterResource(R.drawable.ic_melora_shuffle),
                         contentDescription = "Shuffle",
                         tint = if (vm.shuffle) MeloraPink else dim,
                     )
                 }
                 IconButton(onClick = vm::previous) {
                     Icon(
-                        Icons.Filled.SkipPrevious,
+                        painterResource(R.drawable.ic_melora_skip_previous),
                         contentDescription = "Previous",
                         modifier = Modifier.size(36.dp),
                     )
@@ -410,7 +619,7 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                         )
                     } else {
                         Icon(
-                            if (vm.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            painterResource(if (vm.playing) R.drawable.ic_melora_pause else R.drawable.ic_melora_play_arrow),
                             contentDescription = if (vm.playing) "Pause" else "Play",
                             modifier = Modifier.size(40.dp),
                         )
@@ -418,7 +627,7 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                 }
                 IconButton(onClick = vm::next) {
                     Icon(
-                        Icons.Filled.SkipNext,
+                        painterResource(R.drawable.ic_melora_skip_next),
                         contentDescription = "Next",
                         modifier = Modifier.size(36.dp),
                     )
@@ -438,16 +647,33 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
 @Composable
 private fun QueueList(vm: PlayerViewModel) {
     val state = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val edgeSize = with(LocalDensity.current) { 48.dp.toPx() }
+    val scrollStep = with(LocalDensity.current) { 28.dp.toPx() }
+    var draggedIndex by remember { mutableIntStateOf(-1) }
+    var draggedOffset by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(vm.queueIndex) {
-        if (vm.queue.isNotEmpty()) state.animateScrollToItem(vm.queueIndex.coerceIn(0, vm.queue.lastIndex))
+        if (draggedIndex < 0 && vm.queue.isNotEmpty()) state.animateScrollToItem(vm.queueIndex.coerceIn(0, vm.queue.lastIndex))
     }
-    LazyColumn(Modifier.fillMaxSize(), state = state) {
-        itemsIndexed(vm.queue, key = { i, item -> "${item.mediaId}#$i" }) { i, item ->
+    Column(Modifier.fillMaxSize()) {
+        Text(
+            "Press and hold the grip to reorder",
+            Modifier.padding(start = 4.dp, top = 4.dp, bottom = 8.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        LazyColumn(Modifier.fillMaxSize(), state = state) {
+            itemsIndexed(vm.queue, key = { i, item ->
+                val occurrence = vm.queue.take(i + 1).count { it.mediaId == item.mediaId }
+                "${item.mediaId}#$occurrence"
+            }) { i, item ->
             val md = item.mediaMetadata
             val active = i == vm.queueIndex
+            val dragKey = "${item.mediaId}#${vm.queue.take(i + 1).count { it.mediaId == item.mediaId }}"
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .graphicsLayer { translationY = if (draggedIndex == i) draggedOffset else 0f }
                     .clickable { vm.skipTo(i) }
                     .padding(vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -472,7 +698,53 @@ private fun QueueList(vm: PlayerViewModel) {
                 IconButton(onClick = { vm.removeFromQueue(i) }) {
                     Icon(Icons.Filled.Close, contentDescription = "Remove from queue")
                 }
+                Icon(
+                    Icons.Filled.DragHandle,
+                    contentDescription = "Press and hold to reorder",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .pointerInput(dragKey) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    draggedIndex = i
+                                    draggedOffset = 0f
+                                },
+                                onDragEnd = {
+                                    draggedIndex = -1
+                                    draggedOffset = 0f
+                                },
+                                onDragCancel = {
+                                    draggedIndex = -1
+                                    draggedOffset = 0f
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    if (draggedIndex < 0) return@detectDragGesturesAfterLongPress
+                                    draggedOffset += dragAmount.y
+                                    val dragged = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == draggedIndex }
+                                        ?: return@detectDragGesturesAfterLongPress
+                                    val center = dragged.offset + dragged.size / 2f + draggedOffset
+                                    val layout = state.layoutInfo
+                                    val target = layout.visibleItemsInfo.firstOrNull {
+                                        it.index != draggedIndex && center >= it.offset && center <= it.offset + it.size
+                                    }
+                                    if (target != null) {
+                                        vm.moveQueueItem(draggedIndex, target.index)
+                                        draggedIndex = target.index
+                                        draggedOffset = 0f
+                                    }
+                                    if (center > layout.viewportEndOffset - edgeSize) {
+                                        scope.launch { state.scrollBy(scrollStep) }
+                                    } else if (center < layout.viewportStartOffset + edgeSize) {
+                                        scope.launch { state.scrollBy(-scrollStep) }
+                                    }
+                                },
+                            )
+                        },
+                )
             }
+        }
         }
     }
 }

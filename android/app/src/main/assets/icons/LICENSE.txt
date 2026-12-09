@@ -1,0 +1,9 @@
+Melora Android icon attribution
+
+The SVG icons in this folder and the corresponding Android vector drawables in
+res/drawable/ic_melora_*.xml are Material Icons (Rounded) by Google. They are
+based on the Material Icons repository:
+https://github.com/google/material-design-icons
+
+Licensed under the Apache License, Version 2.0:
+https://www.apache.org/licenses/LICENSE-2.0

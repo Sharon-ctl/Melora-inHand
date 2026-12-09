@@ -38,6 +38,7 @@ Pushing to `main` runs the same steps in GitHub Actions and uploads the APK as a
 - [x] Rust core ported from Melora-Desk, tests passing
 - [x] UniFFI bridge and Kotlin bindings
 - [x] Search, now playing, queue, mini player
+- [x] Home recommendations, liked songs, and local playlists
 - [x] Media3 service with MediaSession, artwork and notification controls
 - [ ] First run on real devices (stream URLs from googlevideo can behave differently per network)
 - [ ] Release signing key
@@ -46,4 +47,4 @@ YouTube Music's unauthenticated interface can change or restrict requests. Some 
 
 ## License
 
-MIT. See [LICENSE](LICENSE). Icons are Google Material Icons (Apache-2.0).
+MIT. See [LICENSE](LICENSE). Transport icons are Google Material Icons (Apache-2.0), adapted from Melora-Desk; see [the icon attribution](android/app/src/main/assets/icons/LICENSE.txt).
