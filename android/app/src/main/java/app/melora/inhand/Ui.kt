@@ -113,7 +113,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -1010,7 +1009,6 @@ private fun MeloraSlider(
             .height(44.dp)
             .then(touchModifier)
             .semantics {
-                role = Role.Slider
                 progressBarRangeInfo = ProgressBarRangeInfo(currentValue, 0f..1f)
                 setProgress { target ->
                     currentOnValueChange(target.coerceIn(0f, 1f))
