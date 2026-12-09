@@ -131,6 +131,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var autoplayRequestForId: String? = null
     private var autoplayCandidateForId: String? = null
     private var autoplayCandidate: TrackInfo? = null
+    private var autoplaySkipRequestedForId: String? = null
     private val recentlyPlayedIds = linkedSetOf<String>()
     private val priorityQueueIds = mutableListOf<String>()
 
@@ -149,6 +150,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             mediaItem?.mediaId?.let { id ->
                 priorityQueueIds.remove(id)
                 rememberRecentlyPlayed(id)
+                if (autoplaySkipRequestedForId != id) autoplaySkipRequestedForId = null
                 if (autoplayEnabled && autoplayCandidateForId != id && autoplayRequestForId != id) {
                     cancelAutoplayRequest()
                     prefetchAutoplay(id)
@@ -160,10 +162,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState != Player.STATE_ENDED) return
             val c = controller ?: return
-            if (!autoplayEnabled || c.hasNextMediaItem()) return
+            if (!autoplayEnabled || hasQueuedNextItem(c)) return
             val id = c.currentMediaItem?.mediaId ?: return
             if (autoplayCandidateForId == id) {
-                autoplayCandidate?.let { startAutoplayFromEnd(c, id, it) }
+                autoplayCandidate?.let { startAutoplayTrack(c, id, it, requireEnded = true) }
             } else if (autoplayRequestForId != id) {
                 prefetchAutoplay(id)
             }
@@ -798,14 +800,19 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 if (generation == autoplayGeneration && autoplayEnabled && c.currentMediaItem?.mediaId == videoId) {
                     autoplayCandidateForId = videoId
                     autoplayCandidate = next
-                    if (c.playbackState == Player.STATE_ENDED && !c.hasNextMediaItem()) {
-                        next?.let { startAutoplayFromEnd(c, videoId, it) }
+                    if (next != null && autoplaySkipRequestedForId == videoId && !hasQueuedNextItem(c)) {
+                        startAutoplayTrack(c, videoId, next, requireEnded = false)
+                    } else if (next != null && c.playbackState == Player.STATE_ENDED && !hasQueuedNextItem(c)) {
+                        startAutoplayTrack(c, videoId, next, requireEnded = true)
+                    } else if (next == null && autoplaySkipRequestedForId == videoId) {
+                        autoplaySkipRequestedForId = null
                     }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: MeloraException) {
                 // Keep the current playback intact if suggestion lookup fails.
+                if (autoplaySkipRequestedForId == videoId) autoplaySkipRequestedForId = null
             } finally {
                 if (generation == autoplayGeneration) {
                     autoplayJob = null
@@ -813,7 +820,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     val c = controller
                     val currentId = c?.currentMediaItem?.mediaId
                     if (autoplayEnabled && currentId != null && currentId != videoId && c != null &&
-                        c.playbackState == Player.STATE_ENDED && !c.hasNextMediaItem()
+                        c.playbackState == Player.STATE_ENDED && !hasQueuedNextItem(c)
                     ) {
                         prefetchAutoplay(currentId)
                     }
@@ -859,18 +866,27 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         return null
     }
 
-    private fun startAutoplayFromEnd(player: Player, videoId: String, track: TrackInfo) {
-        if (!autoplayEnabled || player.playbackState != Player.STATE_ENDED ||
-            player.currentMediaItem?.mediaId != videoId || player.hasNextMediaItem()
+    private fun startAutoplayTrack(
+        player: Player,
+        videoId: String,
+        track: TrackInfo,
+        requireEnded: Boolean,
+    ) {
+        if (!autoplayEnabled || (requireEnded && player.playbackState != Player.STATE_ENDED) ||
+            player.currentMediaItem?.mediaId != videoId || hasQueuedNextItem(player)
         ) return
 
         autoplayCandidate = null
         autoplayCandidateForId = null
+        autoplaySkipRequestedForId = null
         val nextIndex = player.mediaItemCount
         player.addMediaItem(track.toItem())
         player.seekToDefaultPosition(nextIndex)
         player.play()
     }
+
+    private fun hasQueuedNextItem(player: Player): Boolean =
+        player.currentMediaItemIndex >= 0 && player.currentMediaItemIndex < player.mediaItemCount - 1
 
     private fun rememberRecentlyPlayed(id: String) {
         recentlyPlayedIds.remove(id)
@@ -887,6 +903,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         autoplayRequestForId = null
         autoplayCandidateForId = null
         autoplayCandidate = null
+        autoplaySkipRequestedForId = null
     }
 
     fun playNext(t: TrackInfo) {
@@ -916,7 +933,23 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         if (c.playWhenReady && c.playbackState != Player.STATE_ENDED) c.pause() else c.play()
     }
 
-    fun next() = controller?.seekToNextMediaItem() ?: Unit
+    fun next() {
+        val c = controller ?: return
+        if (hasQueuedNextItem(c)) {
+            c.seekToNextMediaItem()
+            return
+        }
+        if (!autoplayEnabled) return
+        val id = c.currentMediaItem?.mediaId ?: return
+        if (autoplayCandidateForId == id && autoplayCandidate != null) {
+            startAutoplayTrack(c, id, autoplayCandidate!!, requireEnded = false)
+            return
+        }
+        autoplayCandidateForId = null
+        autoplayCandidate = null
+        autoplaySkipRequestedForId = id
+        if (autoplayRequestForId != id) prefetchAutoplay(id)
+    }
 
     fun previous() = controller?.seekToPrevious() ?: Unit
 
