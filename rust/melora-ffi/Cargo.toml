@@ -1,0 +1,16 @@
+[package]
+name = "melora-ffi"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+description = "UniFFI bridge between melora-core and the Android app"
+license = "MIT"
+repository = "https://github.com/Sharon-ctl/Melora-inHand"
+
+[lib]
+name = "melora_ffi"
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+melora-core = { path = "../melora-core" }
+uniffi = "0.29"

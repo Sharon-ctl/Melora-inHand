@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["rust/melora-core", "rust/melora-ffi", "rust/uniffi-bindgen"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+debug = false
+incremental = false
+
+[profile.dev]
+opt-level = 1
