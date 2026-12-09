@@ -876,7 +876,7 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = {
-                    vm.setVolume(if (vm.volume > 0f) 0f else 0.8f)
+                    vm.updatePlayerVolume(if (vm.volume > 0f) 0f else 0.8f)
                     vm.persistVolume()
                 }) {
                     Icon(
@@ -887,7 +887,7 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                 }
                 Slider(
                     value = vm.volume,
-                    onValueChange = vm::setVolume,
+                    onValueChange = vm::updatePlayerVolume,
                     onValueChangeFinished = vm::persistVolume,
                     modifier = Modifier.weight(1f),
                     colors = SliderDefaults.colors(

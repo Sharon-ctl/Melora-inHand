@@ -252,7 +252,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         controller?.let(::persistPlayback)
     }
 
-    fun setVolume(value: Float) {
+    fun updatePlayerVolume(value: Float) {
         val normalized = value.coerceIn(0f, 1f)
         controller?.volume = normalized
         volume = normalized
