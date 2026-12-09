@@ -6,9 +6,11 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,11 +21,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -47,8 +50,13 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.DropdownMenu
@@ -127,12 +135,16 @@ fun MeloraRoot(vm: PlayerViewModel) {
                 }
             },
         ) { pad ->
-            if (tab == 0) HomeScreen(vm, Modifier.padding(pad)) else LibraryScreen(
-                vm, Modifier.padding(pad), libraryRoute, selectedPlaylist,
-                onOpenLiked = { libraryRoute = "liked" },
-                onOpenPlaylist = { selectedPlaylist = it; libraryRoute = "playlist" },
-                onBack = { libraryRoute = "library" },
-            )
+            when (tab) {
+                0 -> HomeScreen(vm, Modifier.padding(pad))
+                1 -> LibraryScreen(
+                    vm, Modifier.padding(pad), libraryRoute, selectedPlaylist,
+                    onOpenLiked = { libraryRoute = "liked" },
+                    onOpenPlaylist = { selectedPlaylist = it; libraryRoute = "playlist" },
+                    onBack = { libraryRoute = "library" },
+                )
+                else -> SettingsScreen(vm, Modifier.padding(pad))
+            }
         }
 
         AnimatedVisibility(
@@ -152,6 +164,7 @@ private fun MainNavigation(selected: Int, onSelect: (Int) -> Unit) {
     NavigationBar(containerColor = Color(0xE6101016), tonalElevation = 0.dp) {
         NavigationBarItem(selected == 0, { onSelect(0) }, icon = { Icon(Icons.Filled.Home, null) }, label = { Text("Home") })
         NavigationBarItem(selected == 1, { onSelect(1) }, icon = { Icon(Icons.Filled.LibraryMusic, null) }, label = { Text("Library") })
+        NavigationBarItem(selected == 2, { onSelect(2) }, icon = { Icon(Icons.Filled.Settings, null) }, label = { Text("Settings") })
     }
 }
 
@@ -168,8 +181,13 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
                     Spacer(Modifier.height(4.dp))
                     Text("Your next favorite is a play away", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Box(Modifier.size(48.dp).clip(CircleShape).background(Brush.linearGradient(listOf(MeloraPink, Color(0xFF9A66FF)))), contentAlignment = Alignment.Center) {
-                    Text("M", color = Color.White, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleLarge)
+                Box(Modifier.size(48.dp).clip(CircleShape).background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, Color(0xFF9A66FF)))), contentAlignment = Alignment.Center) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_launcher_foreground),
+                        contentDescription = "Melora logo",
+                        tint = Color.White,
+                        modifier = Modifier.size(29.dp),
+                    )
                 }
             }
             Spacer(Modifier.height(18.dp))
@@ -198,7 +216,7 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
                         GlassCard(Modifier.fillMaxWidth(), onClick = { vm.refreshRecommendations() }) {
                             Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text("MADE FOR YOUR MOMENT", color = MeloraPink, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                    Text("MADE FOR YOUR MOMENT", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                                     Spacer(Modifier.height(7.dp))
                                     Text("Find your\nnext repeat", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                                     Spacer(Modifier.height(6.dp))
@@ -220,7 +238,7 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
                         }
                     }
                     if (vm.loadingRecommendations && vm.recommendations.isEmpty()) {
-                        item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = MeloraPink) } }
+                        item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = MaterialTheme.colorScheme.primary) } }
                     } else if (vm.recommendations.isEmpty()) {
                         item { EmptyHint("Recommendations are unavailable", "Check your connection and tap Refresh") }
                     } else {
@@ -290,14 +308,14 @@ private fun LibraryScreen(
                 Text(if (!detail) "Your library" else if (route == "liked") "Liked songs" else playlistName, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text(if (!detail) "Your music, kept close" else "${tracks.size} songs", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (!detail) IconButton(onClick = { showCreate = true }) { Icon(Icons.Filled.Add, contentDescription = "Create playlist", tint = MeloraPink) }
+            if (!detail) IconButton(onClick = { showCreate = true }) { Icon(Icons.Filled.Add, contentDescription = "Create playlist", tint = MaterialTheme.colorScheme.primary) }
         }
         if (!detail) {
             LazyColumn(contentPadding = PaddingValues(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
                     GlassCard(Modifier.fillMaxWidth(), onClick = onOpenLiked) {
                         Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(58.dp).clip(RoundedCornerShape(16.dp)).background(Brush.linearGradient(listOf(MeloraPink, Color(0xFF8D6BFF)))), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(58.dp).clip(RoundedCornerShape(16.dp)).background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, Color(0xFF8D6BFF)))), contentAlignment = Alignment.Center) {
                                 Icon(Icons.Filled.Favorite, null, tint = Color.White, modifier = Modifier.size(28.dp))
                             }
                             Column(Modifier.weight(1f).padding(start = 14.dp)) {
@@ -319,7 +337,7 @@ private fun LibraryScreen(
                     var menu by remember { mutableStateOf(false) }
                     GlassCard(Modifier.fillMaxWidth(), onClick = { onOpenPlaylist(name) }) {
                         Row(Modifier.padding(start = 15.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .07f)), contentAlignment = Alignment.Center) { Icon(Icons.Filled.MusicNote, null, tint = MeloraPink) }
+                            Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .07f)), contentAlignment = Alignment.Center) { Icon(Icons.Filled.MusicNote, null, tint = MaterialTheme.colorScheme.primary) }
                             Column(Modifier.weight(1f).padding(start = 13.dp)) {
                                 Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                                 Text("${vm.playlists[name].orEmpty().size} songs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -345,6 +363,127 @@ private fun LibraryScreen(
                 if (tracks.isEmpty()) item { EmptyHint(if (route == "liked") "Songs you like will show up here" else "This playlist is empty", if (route == "liked") "Tap the heart on a song to save it" else "Add tracks from the Home tab") }
                 items(tracks, key = { it.id }) { track ->
                     TrackRow(vm, track, onPlay = { vm.play(track) }, onPlayNext = { vm.playNext(track) }, onEnqueue = { vm.enqueue(track) }, onRemove = if (route == "playlist") ({ vm.removeFromPlaylist(playlistName, track) }) else null)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
+    LazyColumn(
+        modifier.fillMaxSize().padding(horizontal = 20.dp),
+        contentPadding = PaddingValues(top = 18.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        item {
+            Column(Modifier.padding(bottom = 2.dp)) {
+                Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("Make Melora feel like yours", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        item {
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Palette, null, tint = MaterialTheme.colorScheme.primary)
+                        Column(Modifier.padding(start = 12.dp)) {
+                            Text("Accent color", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(MeloraAccentOptions[vm.accentColorIndex].name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MeloraAccentOptions.forEachIndexed { index, option ->
+                            val selected = vm.accentColorIndex == index
+                            Column(
+                                Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { vm.selectAccentColor(index) }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(option.color)
+                                        .then(if (selected) Modifier.border(2.dp, Color.White, CircleShape) else Modifier),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (selected) Text("✓", color = Color.White, fontWeight = FontWeight.Bold)
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(option.name, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.SystemUpdate, null, tint = MaterialTheme.colorScheme.primary)
+                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                            Text("App updates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text("Current version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (vm.checkingUpdates) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(vm.updateMessage, style = MaterialTheme.typography.bodyMedium)
+                    if (vm.downloadingUpdate) {
+                        Spacer(Modifier.height(12.dp))
+                        LinearProgressIndicator(
+                            progress = { vm.updateDownloadProgress },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        TextButton(onClick = vm::cancelUpdateDownload, modifier = Modifier.align(Alignment.End)) { Text("Cancel download") }
+                    } else {
+                        Spacer(Modifier.height(8.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = vm::checkForUpdates,
+                                enabled = !vm.checkingUpdates,
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                            ) { Text(if (vm.checkingUpdates) "Checking…" else "Check for updates") }
+                            vm.availableUpdate?.let { update ->
+                                Button(
+                                    onClick = vm::downloadAndInstallUpdate,
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                ) { Text("Install ${update.versionName}") }
+                            }
+                        }
+                    }
+                    vm.availableUpdate?.notes?.takeIf { it.isNotBlank() }?.let { notes ->
+                        Spacer(Modifier.height(12.dp))
+                        Text("Release notes", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Text(notes.take(500), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Android may require uninstalling the current app before installing a release APK because releases use CI debug signing.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        item {
+            GlassCard(Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_launcher_foreground),
+                        contentDescription = null,
+                        modifier = Modifier.size(42.dp),
+                    )
+                    Column(Modifier.padding(start = 12.dp)) {
+                        Text("Melora inHand", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text("Music, simply yours.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }
@@ -397,7 +536,7 @@ private fun TrackRow(
             Icon(
                 if (vm.isLiked(t.id)) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                 contentDescription = if (vm.isLiked(t.id)) "Unlike" else "Like",
-                tint = if (vm.isLiked(t.id)) MeloraPink else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (vm.isLiked(t.id)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -460,22 +599,35 @@ private fun MiniPlayer(vm: PlayerViewModel, onOpen: () -> Unit) {
     } else {
         0f
     }
-    Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.navigationBarsPadding()) {
+    val currentTrack = TrackInfo(
+        id = item.mediaId,
+        title = md.title?.toString().orEmpty(),
+        artist = md.artist?.toString().orEmpty(),
+        durationSecs = md.durationMs?.div(1000L)?.toUInt(),
+        artUrl = md.artworkUri?.toString().orEmpty(),
+    )
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+        color = Color.White.copy(alpha = 0.075f),
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.13f)),
+        tonalElevation = 0.dp,
+    ) {
+        Column {
             LinearProgressIndicator(
                 progress = { fraction },
-                modifier = Modifier.fillMaxWidth().height(2.dp),
-                color = MeloraPink,
+                modifier = Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)),
+                color = MaterialTheme.colorScheme.primary,
                 trackColor = Color.Transparent,
             )
             Row(
                 Modifier
                     .clickable(onClick = onOpen)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(start = 10.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Cover(md.artworkUri, Modifier.size(44.dp), 8.dp)
-                Spacer(Modifier.width(12.dp))
+                Cover(md.artworkUri, Modifier.size(46.dp), 12.dp)
+                Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         md.title?.toString().orEmpty(),
@@ -489,6 +641,13 @@ private fun MiniPlayer(vm: PlayerViewModel, onOpen: () -> Unit) {
                         overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = { vm.toggleLiked(currentTrack) }) {
+                    Icon(
+                        if (vm.isLiked(item.mediaId)) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        contentDescription = if (vm.isLiked(item.mediaId)) "Unlike song" else "Like song",
+                        tint = if (vm.isLiked(item.mediaId)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 IconButton(onClick = vm::togglePlay) {
@@ -511,6 +670,13 @@ private fun MiniPlayer(vm: PlayerViewModel, onOpen: () -> Unit) {
 private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
     val item = vm.current ?: return
     val md = item.mediaMetadata
+    val currentTrack = TrackInfo(
+        id = item.mediaId,
+        title = md.title?.toString().orEmpty(),
+        artist = md.artist?.toString().orEmpty(),
+        durationSecs = md.durationMs?.div(1000L)?.toUInt(),
+        artUrl = md.artworkUri?.toString().orEmpty(),
+    )
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var scrub by remember { mutableStateOf<Float?>(null) }
 
@@ -533,7 +699,7 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                     Icon(
                         Icons.AutoMirrored.Filled.QueueMusic,
                         contentDescription = "Queue",
-                        tint = if (showQueue) MeloraPink else MaterialTheme.colorScheme.onSurface,
+                        tint = if (showQueue) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
@@ -551,13 +717,23 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
             }
 
             Spacer(Modifier.height(16.dp))
-            Text(
-                md.title?.toString().orEmpty(),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    md.title?.toString().orEmpty(),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                IconButton(onClick = { vm.toggleLiked(currentTrack) }) {
+                    Icon(
+                        if (vm.isLiked(item.mediaId)) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        contentDescription = if (vm.isLiked(item.mediaId)) "Unlike song" else "Like song",
+                        tint = if (vm.isLiked(item.mediaId)) MaterialTheme.colorScheme.primary else dim,
+                    )
+                }
+            }
             Text(
                 md.artist?.toString().orEmpty(),
                 style = MaterialTheme.typography.bodyLarge,
@@ -575,8 +751,8 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                     scrub = null
                 },
                 colors = SliderDefaults.colors(
-                    thumbColor = MeloraPink,
-                    activeTrackColor = MeloraPink,
+                    thumbColor = MaterialTheme.colorScheme.primary,
+                    activeTrackColor = MaterialTheme.colorScheme.primary,
                 ),
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -593,7 +769,7 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                     Icon(
                         painterResource(R.drawable.ic_melora_shuffle),
                         contentDescription = "Shuffle",
-                        tint = if (vm.shuffle) MeloraPink else dim,
+                        tint = if (vm.shuffle) MaterialTheme.colorScheme.primary else dim,
                     )
                 }
                 IconButton(onClick = vm::previous) {
@@ -607,7 +783,7 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                     onClick = vm::togglePlay,
                     modifier = Modifier.size(72.dp),
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MeloraPink,
+                        containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = Color.White,
                     ),
                 ) {
@@ -636,7 +812,7 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                     Icon(
                         if (vm.repeatMode == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
                         contentDescription = "Repeat",
-                        tint = if (vm.repeatMode != Player.REPEAT_MODE_OFF) MeloraPink else dim,
+                        tint = if (vm.repeatMode != Player.REPEAT_MODE_OFF) MaterialTheme.colorScheme.primary else dim,
                     )
                 }
             }
@@ -685,7 +861,7 @@ private fun QueueList(vm: PlayerViewModel) {
                         md.title?.toString().orEmpty(),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        color = if (active) MeloraPink else MaterialTheme.colorScheme.onSurface,
+                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
                         md.artist?.toString().orEmpty(),

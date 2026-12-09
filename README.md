@@ -2,7 +2,7 @@
 
 Melora for Android: a fast, simple music player that searches and streams through YouTube Music without an account. It is the phone version of [Melora-Desk](https://github.com/Sharon-ctl/Melora-Desk), and it shares the same Rust code for search, queue and stream lookup.
 
-> Early version (0.1). Search, playback, queue and the system media card work in design; see [Status](#status).
+> Early version (0.0.3). Search, playback, queue and the system media card are available; see [Status](#status).
 
 ## How it is built
 
@@ -39,9 +39,11 @@ Pushing to `main` runs the same steps in GitHub Actions and uploads the APK as a
 - [x] UniFFI bridge and Kotlin bindings
 - [x] Search, now playing, queue, mini player
 - [x] Home recommendations, liked songs, and local playlists
+- [x] Floating glass mini player, per-song likes, and accent color settings
+- [x] GitHub release update check and Android APK installer flow
 - [x] Media3 service with MediaSession, artwork and notification controls
 - [ ] First run on real devices (stream URLs from googlevideo can behave differently per network)
-- [ ] Release signing key
+- [ ] Stable release signing key (CI debug signing can require uninstalling before installing a new release)
 
 YouTube Music's unauthenticated interface can change or restrict requests. Some tracks, regions or networks may not be available for anonymous playback.
 

@@ -1,11 +1,16 @@
 package app.melora.inhand
 
 import android.app.Application
+import android.app.DownloadManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.os.Environment
+import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -29,6 +34,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.melora_ffi.MeloraException
 import uniffi.melora_ffi.TrackInfo
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
+
+data class AppUpdate(
+    val tag: String,
+    val versionName: String,
+    val downloadUrl: String,
+    val releaseUrl: String,
+    val notes: String,
+)
 
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val engine = (app as MeloraApp).engine
@@ -52,6 +68,24 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var playlists by mutableStateOf<Map<String, List<TrackInfo>>>(emptyMap())
         private set
+    var accentColorIndex by mutableIntStateOf(0)
+        private set
+    val accentColor get() = MeloraAccentOptions[accentColorIndex].color
+
+    // GitHub release updates
+    var checkingUpdates by mutableStateOf(false)
+        private set
+    var availableUpdate by mutableStateOf<AppUpdate?>(null)
+        private set
+    var updateMessage by mutableStateOf("Check GitHub for the latest version.")
+        private set
+    var downloadingUpdate by mutableStateOf(false)
+        private set
+    var updateDownloadProgress by mutableFloatStateOf(0f)
+        private set
+    private var waitingForInstallPermission by mutableStateOf(false)
+    private var updateDownloadJob: Job? = null
+    private var updateDownloadId = -1L
 
     // Playback (mirrors the MediaController)
     var current by mutableStateOf<MediaItem?>(null)
@@ -86,6 +120,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        accentColorIndex = getApplication<Application>()
+            .getSharedPreferences("melora_settings", Context.MODE_PRIVATE)
+            .getInt("accent_color", 0)
+            .coerceIn(MeloraAccentOptions.indices)
         loadLibrary()
         loadRecommendations()
         val context = getApplication<Application>()
@@ -155,6 +193,176 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun showLibraryMessage() {
         message = "Open Library to create a playlist"
+    }
+
+    fun selectAccentColor(index: Int) {
+        if (index !in MeloraAccentOptions.indices) return
+        accentColorIndex = index
+        getApplication<Application>().getSharedPreferences("melora_settings", Context.MODE_PRIVATE)
+            .edit().putInt("accent_color", index).apply()
+    }
+
+    fun checkForUpdates() {
+        if (checkingUpdates) return
+        viewModelScope.launch {
+            checkingUpdates = true
+            updateMessage = "Checking for updates…"
+            availableUpdate = null
+            try {
+                val update = withContext(Dispatchers.IO) {
+                    val connection = URL("https://api.github.com/repos/Sharon-ctl/Melora-inHand/releases/latest")
+                        .openConnection() as HttpURLConnection
+                    connection.connectTimeout = 12_000
+                    connection.readTimeout = 12_000
+                    connection.setRequestProperty("Accept", "application/vnd.github+json")
+                    connection.setRequestProperty("User-Agent", "Melora-inHand-Android")
+                    try {
+                        if (connection.responseCode !in 200..299) error("GitHub returned HTTP ${connection.responseCode}")
+                        val release = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                        val tag = release.optString("tag_name")
+                        val latestCode = versionCodeFromTag(tag) ?: error("The latest release has an invalid version tag")
+                        if (latestCode <= BuildConfig.VERSION_CODE) return@withContext null
+                        val assets = release.optJSONArray("assets") ?: JSONArray()
+                        val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
+                            .firstOrNull { it.optString("name") == "Melora-inHand.apk" }
+                            ?: error("The latest release does not include an APK")
+                        val downloadUrl = apk.optString("browser_download_url")
+                        val uri = URI(downloadUrl)
+                        if (uri.scheme != "https" || uri.host != "github.com" ||
+                            !uri.path.startsWith("/Sharon-ctl/Melora-inHand/releases/download/")
+                        ) error("The release APK URL is not trusted")
+                        AppUpdate(
+                            tag = tag,
+                            versionName = tag.removePrefix("v"),
+                            downloadUrl = downloadUrl,
+                            releaseUrl = release.optString("html_url"),
+                            notes = release.optString("body").trim(),
+                        )
+                    } finally {
+                        connection.disconnect()
+                    }
+                }
+                availableUpdate = update
+                updateMessage = if (update == null) "You’re up to date (version ${BuildConfig.VERSION_NAME})." else "Version ${update.versionName} is ready to install."
+            } catch (e: Exception) {
+                updateMessage = "Couldn’t check for updates. Check your connection and try again."
+            } finally {
+                checkingUpdates = false
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val update = availableUpdate ?: return
+        val context = getApplication<Application>()
+        if (!context.packageManager.canRequestPackageInstalls()) {
+            waitingForInstallPermission = true
+            updateMessage = "Allow Melora to install APK updates, then return here."
+            context.startActivity(
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            return
+        }
+        queueUpdateDownload(update)
+    }
+
+    fun onHostResume() {
+        if (!waitingForInstallPermission) return
+        waitingForInstallPermission = false
+        if (getApplication<Application>().packageManager.canRequestPackageInstalls()) {
+            availableUpdate?.let(::queueUpdateDownload)
+        } else {
+            updateMessage = "Install permission is still off. Enable it to continue."
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateDownloadJob?.cancel()
+        if (updateDownloadId >= 0L) {
+            (getApplication<Application>().getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).remove(updateDownloadId)
+        }
+        updateDownloadId = -1L
+        downloadingUpdate = false
+        updateDownloadProgress = 0f
+        updateMessage = "Update download cancelled."
+    }
+
+    private fun queueUpdateDownload(update: AppUpdate) {
+        if (downloadingUpdate) return
+        val context = getApplication<Application>()
+        val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val request = DownloadManager.Request(Uri.parse(update.downloadUrl))
+            .setTitle("Melora ${update.versionName}")
+            .setDescription("Downloading the update APK")
+            .setMimeType("application/vnd.android.package-archive")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, "Melora-${update.tag}.apk")
+        val downloadId = manager.enqueue(request)
+        updateDownloadId = downloadId
+        downloadingUpdate = true
+        updateDownloadProgress = 0f
+        updateMessage = "Downloading version ${update.versionName}…"
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            while (isActive) {
+                val status = withContext(Dispatchers.IO) {
+                    val cursor = manager.query(DownloadManager.Query().setFilterById(downloadId))
+                    cursor.use {
+                        if (it == null || !it.moveToFirst()) return@withContext null
+                        val result = it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                        val total = it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                        val downloaded = it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                        Triple(result, downloaded, total)
+                    }
+                }
+                if (status == null) {
+                    downloadingUpdate = false
+                    updateMessage = "The update download could not be found. Try again."
+                    return@launch
+                }
+                if (status.third > 0) updateDownloadProgress = status.second.toFloat() / status.third.toFloat()
+                when (status.first) {
+                    DownloadManager.STATUS_SUCCESSFUL -> {
+                        downloadingUpdate = false
+                        updateMessage = "Download complete. Opening Android installer…"
+                        installDownloadedUpdate(manager, downloadId)
+                        return@launch
+                    }
+                    DownloadManager.STATUS_FAILED -> {
+                        downloadingUpdate = false
+                        updateMessage = "Download failed. Check your connection and try again."
+                        return@launch
+                    }
+                }
+                delay(500)
+            }
+        }
+    }
+
+    private fun installDownloadedUpdate(manager: DownloadManager, id: Long) {
+        val context = getApplication<Application>()
+        val apkUri = manager.getUriForDownloadedFile(id)
+        if (apkUri == null) {
+            updateMessage = "The downloaded APK could not be opened. Download it again."
+            return
+        }
+        try {
+            val installIntent = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(apkUri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            context.startActivity(installIntent)
+            updateMessage = "Follow Android’s prompts to finish installing."
+        } catch (_: Exception) {
+            updateMessage = "Android couldn’t open the installer. You can open the downloaded APK from Downloads."
+        }
+    }
+
+    private fun versionCodeFromTag(tag: String): Int? {
+        val parts = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)$").matchEntire(tag)?.groupValues ?: return null
+        return runCatching {
+            parts[1].toInt() * 1_000_000 + parts[2].toInt() * 1_000 + parts[3].toInt()
+        }.getOrNull()
     }
 
     private fun loadRecommendations() {

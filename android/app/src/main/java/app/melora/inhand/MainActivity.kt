@@ -33,7 +33,12 @@ class MainActivity : ComponentActivity() {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         setContent {
-            MeloraTheme { MeloraRoot(vm) }
+            MeloraTheme(vm.accentColor) { MeloraRoot(vm) }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        vm.onHostResume()
     }
 }
