@@ -949,6 +949,7 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 private fun PlaybackProgress(vm: PlayerViewModel, dim: Color) {
     var scrub by remember { mutableStateOf<Float?>(null) }
     val duration = vm.durationMs
