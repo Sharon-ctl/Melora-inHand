@@ -16,11 +16,22 @@ FLAG=""
 cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 \
   -o android/app/src/main/jniLibs build $FLAG -p melora-ffi
 
-# 2. Kotlin bindings, read from the library's embedded metadata.
+# 2. Kotlin bindings. UniFFI reads its metadata from symbols inside a built
+#    library, and the release profile strips them (the generator then writes
+#    nothing and still exits 0). The bindings are the same for every platform,
+#    so read them from an unstripped host build instead.
+cargo build -p melora-ffi
+HOST_LIB="$(ls target/debug/libmelora_ffi.so target/debug/libmelora_ffi.dylib 2>/dev/null | head -n 1)"
 cargo run -p uniffi-bindgen -- generate \
-  --library "target/aarch64-linux-android/$PROFILE/libmelora_ffi.so" \
+  --library "$HOST_LIB" \
   --language kotlin \
   --out-dir android/app/src/main/java \
   --no-format
+
+BINDINGS=android/app/src/main/java/uniffi/melora_ffi/melora_ffi.kt
+if [ ! -s "$BINDINGS" ]; then
+  echo "error: UniFFI did not write $BINDINGS" >&2
+  exit 1
+fi
 
 echo "Done. Now: gradle -p android assemble${PROFILE^}"
