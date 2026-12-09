@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <include domain="sharedpref" path="melora_library.xml" />
+    <include domain="sharedpref" path="melora_settings.xml" />
+    <include domain="sharedpref" path="melora_playback.xml" />
+</full-backup-content>

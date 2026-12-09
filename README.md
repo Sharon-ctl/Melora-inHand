@@ -41,6 +41,7 @@ Pushing to `main` runs the same steps in GitHub Actions and uploads the APK as a
 - [x] Home recommendations, liked songs, and local playlists
 - [x] Language, artist and genre discovery filters; similar tracks based on liked songs
 - [x] Playback position restore, volume control and Android audio output picker
+- [x] Android backup and restore for likes, playlists, settings and playback state
 - [x] Single-track autoplay queue for normal playback; playlists keep their saved order
 - [x] Floating glass mini player, per-song likes, and accent color settings
 - [x] GitHub release update check and Android APK installer flow

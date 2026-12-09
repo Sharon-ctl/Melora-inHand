@@ -96,9 +96,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
@@ -582,6 +584,19 @@ private fun SettingsScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
                 }
             }
         }
+        item {
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp)) {
+                    Text("Library backup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Liked songs and playlists are included in Android backup and can be restored after reinstall when device backup is enabled.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -778,19 +793,12 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
         )
     }
     var showQueue by rememberSaveable { mutableStateOf(false) }
-    var scrub by remember { mutableStateOf<Float?>(null) }
 
-    val fraction = if (vm.durationMs > 0) {
-        (vm.positionMs.toFloat() / vm.durationMs).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
-    val shownPosition = scrub?.let { (it * vm.durationMs).toLong() } ?: vm.positionMs
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
 
     Surface(
         modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
         shape = RoundedCornerShape(32.dp),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
     ) {
@@ -847,34 +855,13 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
 
-            Slider(
-                value = scrub ?: fraction,
-                onValueChange = { scrub = it },
-                onValueChangeFinished = {
-                    val target = scrub
-                    if (target != null && vm.durationMs > 0) vm.seekTo((target * vm.durationMs).toLong())
-                    scrub = null
-                },
-                colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                ),
-                thumb = {
-                    Box(
-                        Modifier
-                            .size(12.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
-                            .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
-                    )
-                },
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatClock(shownPosition), style = MaterialTheme.typography.labelMedium, color = dim)
-                Text(formatClock(vm.durationMs), style = MaterialTheme.typography.labelMedium, color = dim)
-            }
+            PlaybackProgress(vm, dim)
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 IconButton(onClick = {
                     vm.updatePlayerVolume(if (vm.volume > 0f) 0f else 0.8f)
                     vm.persistVolume()
@@ -889,19 +876,12 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                     value = vm.volume,
                     onValueChange = vm::updatePlayerVolume,
                     onValueChangeFinished = vm::persistVolume,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.width(76.dp),
                     colors = SliderDefaults.colors(
                         thumbColor = MaterialTheme.colorScheme.primary,
                         activeTrackColor = MaterialTheme.colorScheme.primary,
                     ),
-                    thumb = {
-                        Box(
-                            Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary),
-                        )
-                    },
+                    thumb = { SliderDot(MaterialTheme.colorScheme.primary, 10.dp) },
                 )
                 IconButton(onClick = vm::openAudioOutputPicker) {
                     Icon(Icons.Filled.SpeakerGroup, contentDescription = "Choose audio output", tint = dim)
@@ -964,6 +944,51 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PlaybackProgress(vm: PlayerViewModel, dim: Color) {
+    var scrub by remember { mutableStateOf<Float?>(null) }
+    val duration = vm.durationMs
+    val position = vm.positionMs
+    val fraction = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    val shownPosition = scrub?.let { (it * duration).toLong() } ?: position
+    val primary = MaterialTheme.colorScheme.primary
+
+    Slider(
+        value = scrub ?: fraction,
+        onValueChange = { scrub = it },
+        onValueChangeFinished = {
+            val target = scrub
+            if (target != null && duration > 0) vm.seekTo((target * duration).toLong())
+            scrub = null
+        },
+        colors = SliderDefaults.colors(
+            thumbColor = primary,
+            activeTrackColor = primary,
+        ),
+        thumb = { SliderDot(primary, 12.dp, outlined = true) },
+    )
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(formatClock(shownPosition), style = MaterialTheme.typography.labelMedium, color = dim)
+        Text(formatClock(duration), style = MaterialTheme.typography.labelMedium, color = dim)
+    }
+}
+
+@Composable
+private fun SliderDot(color: Color, diameter: Dp, outlined: Boolean = false) {
+    Canvas(Modifier.size(diameter + 8.dp)) {
+        val radius = diameter.toPx() / 2f
+        drawCircle(color = color, radius = radius)
+        if (outlined) {
+            val stroke = 1.5.dp.toPx()
+            drawCircle(
+                color = Color.White.copy(alpha = 0.9f),
+                radius = radius - stroke / 2f,
+                style = Stroke(width = stroke),
+            )
         }
     }
 }
