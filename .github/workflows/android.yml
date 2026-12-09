@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   rust:
@@ -24,6 +24,8 @@ jobs:
     name: Build APK
     needs: rust
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -43,11 +45,32 @@ jobs:
       - name: Build Rust core and Kotlin bindings
         run: bash scripts/build-core.sh release
 
+      - name: Configure stable release signing
+        if: github.event_name != 'pull_request'
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.MELORA_SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.MELORA_SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.MELORA_SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.MELORA_SIGNING_KEY_PASSWORD }}
+        run: |
+          test -n "$SIGNING_KEYSTORE_BASE64"
+          test -n "$SIGNING_STORE_PASSWORD"
+          test -n "$SIGNING_KEY_ALIAS"
+          test -n "$SIGNING_KEY_PASSWORD"
+          key_file="$RUNNER_TEMP/melora-release-signing.jks"
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$key_file"
+          chmod 600 "$key_file"
+          echo "MELORA_SIGNING_STORE_FILE=$key_file" >> "$GITHUB_ENV"
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
 
       - name: Build release APK
+        env:
+          MELORA_SIGNING_STORE_PASSWORD: ${{ secrets.MELORA_SIGNING_STORE_PASSWORD }}
+          MELORA_SIGNING_KEY_ALIAS: ${{ secrets.MELORA_SIGNING_KEY_ALIAS }}
+          MELORA_SIGNING_KEY_PASSWORD: ${{ secrets.MELORA_SIGNING_KEY_PASSWORD }}
         run: gradle -p android assembleRelease --no-daemon
 
       - name: Name the APK

@@ -1,13 +1,28 @@
 package app.melora.inhand
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -93,6 +108,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -114,7 +130,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.media3.common.Player
@@ -129,6 +144,12 @@ fun MeloraRoot(vm: PlayerViewModel) {
     var libraryRoute by rememberSaveable { mutableStateOf("library") }
     var selectedPlaylist by rememberSaveable { mutableStateOf("") }
     val snackbar = remember { SnackbarHostState() }
+    val pageStateHolder = rememberSaveableStateHolder()
+    val destination = when (tab) {
+        0 -> "home"
+        1 -> "library|$libraryRoute|$selectedPlaylist"
+        else -> "settings"
+    }
 
     BackHandler(enabled = expanded || (tab == 1 && libraryRoute != "library")) {
         if (expanded) expanded = false else libraryRoute = "library"
@@ -151,22 +172,42 @@ fun MeloraRoot(vm: PlayerViewModel) {
                 }
             },
         ) { pad ->
-            when (tab) {
-                0 -> HomeScreen(vm, Modifier.padding(pad))
-                1 -> LibraryScreen(
-                    vm, Modifier.padding(pad), libraryRoute, selectedPlaylist,
-                    onOpenLiked = { libraryRoute = "liked" },
-                    onOpenPlaylist = { selectedPlaylist = it; libraryRoute = "playlist" },
-                    onBack = { libraryRoute = "library" },
-                )
-                else -> SettingsScreen(vm, Modifier.padding(pad))
+            AnimatedContent(
+                targetState = destination,
+                modifier = Modifier.padding(pad),
+                transitionSpec = {
+                    (fadeIn(tween(210)) + slideInHorizontally(tween(210)) { it / 18 }) togetherWith
+                        (fadeOut(tween(150)) + slideOutHorizontally(tween(150)) { -it / 18 })
+                },
+                label = "main_page_transition",
+            ) { page ->
+                pageStateHolder.SaveableStateProvider(page) {
+                    when {
+                        page == "home" -> HomeScreen(vm)
+                        page == "settings" -> SettingsScreen(vm)
+                        else -> {
+                            val parts = page.split("|", limit = 3)
+                            val route = parts.getOrElse(1) { "library" }
+                            val playlist = parts.getOrElse(2) { "" }
+                            LibraryScreen(
+                                vm,
+                                Modifier.fillMaxSize(),
+                                route,
+                                playlist,
+                                onOpenLiked = { libraryRoute = "liked" },
+                                onOpenPlaylist = { selectedPlaylist = it; libraryRoute = "playlist" },
+                                onBack = { libraryRoute = "library" },
+                            )
+                        }
+                    }
+                }
             }
         }
 
         AnimatedVisibility(
             visible = expanded && vm.current != null,
-            enter = slideInVertically { it },
-            exit = slideOutVertically { it },
+            enter = fadeIn(tween(180)) + slideInVertically(tween(240)) { it / 3 },
+            exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 3 },
         ) {
             NowPlaying(vm) { expanded = false }
         }
@@ -270,7 +311,7 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
                 Text("Search results", Modifier.padding(top = 20.dp, bottom = 6.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 LazyColumn(contentPadding = PaddingValues(bottom = 12.dp)) {
                     items(vm.results, key = { it.id }) { t ->
-                        TrackRow(vm, t, onPlay = { focus.clearFocus(); vm.play(t) }, onPlayNext = { vm.playNext(t) }, onEnqueue = { vm.enqueue(t) })
+                        TrackRow(vm, t, modifier = Modifier.animateItem(), onPlay = { focus.clearFocus(); vm.play(t) }, onPlayNext = { vm.playNext(t) }, onEnqueue = { vm.enqueue(t) })
                     }
                     if (!vm.searching && vm.results.isEmpty()) item { EmptyHint("No songs found", "Try another artist or song title") }
                 }
@@ -294,7 +335,7 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
                             }
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 4.dp)) {
                                 items(vm.similarTracks, key = { "similar-${it.id}" }) { track ->
-                                    SimilarSongCard(track, onClick = { vm.play(track) })
+                                    SimilarSongCard(track, Modifier.animateItem(), onClick = { vm.play(track) })
                                 }
                             }
                         }
@@ -314,7 +355,7 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
                         item { EmptyHint("Recommendations are unavailable", "Check your connection and tap Refresh") }
                     } else {
                         items(vm.recommendations, key = { "rec-${it.id}" }) { t ->
-                            TrackRow(vm, t, onPlay = { vm.play(t) }, onPlayNext = { vm.playNext(t) }, onEnqueue = { vm.enqueue(t) })
+                            TrackRow(vm, t, modifier = Modifier.animateItem(), onPlay = { vm.play(t) }, onPlayNext = { vm.playNext(t) }, onEnqueue = { vm.enqueue(t) })
                         }
                     }
                 }
@@ -324,8 +365,20 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun SimilarSongCard(track: TrackInfo, onClick: () -> Unit) {
-    Column(Modifier.width(132.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(4.dp)) {
+private fun SimilarSongCard(track: TrackInfo, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        if (pressed) 0.96f else 1f,
+        spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+        label = "similar_card_press",
+    )
+    Column(
+        modifier.width(132.dp).graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .padding(4.dp),
+    ) {
         Cover(track.artUrl, Modifier.size(124.dp), 16.dp)
         Spacer(Modifier.height(7.dp))
         Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
@@ -335,8 +388,21 @@ private fun SimilarSongCard(track: TrackInfo, onClick: () -> Unit) {
 
 @Composable
 private fun GlassCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        if (pressed && onClick != null) 0.985f else 1f,
+        spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+        label = "glass_card_press",
+    )
+    val cardAction = onClick
     Surface(
-        modifier = modifier.then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        modifier = modifier.graphicsLayer { scaleX = scale; scaleY = scale }
+            .then(
+                if (cardAction != null) {
+                    Modifier.clickable(interactionSource = interactionSource, indication = null, onClick = cardAction)
+                } else Modifier,
+            ),
         color = Color.White.copy(alpha = 0.055f),
         shape = RoundedCornerShape(24.dp),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
@@ -416,7 +482,7 @@ private fun LibraryScreen(
                 if (vm.playlists.isEmpty()) item { EmptyHint("No playlists yet", "Create one, then add songs from any track menu") }
                 items(vm.playlists.keys.toList(), key = { it }) { name ->
                     var menu by remember { mutableStateOf(false) }
-                    GlassCard(Modifier.fillMaxWidth(), onClick = { onOpenPlaylist(name) }) {
+                    GlassCard(Modifier.fillMaxWidth().animateItem(), onClick = { onOpenPlaylist(name) }) {
                         Row(Modifier.padding(start = 15.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .07f)), contentAlignment = Alignment.Center) { Icon(Icons.Filled.MusicNote, null, tint = MaterialTheme.colorScheme.primary) }
                             Column(Modifier.weight(1f).padding(start = 13.dp)) {
@@ -446,6 +512,7 @@ private fun LibraryScreen(
                     TrackRow(
                         vm,
                         track,
+                        modifier = Modifier.animateItem(),
                         onPlay = { vm.playCollection(tracks, tracks.indexOf(track)) },
                         onPlayNext = { vm.playNext(track) },
                         onEnqueue = { vm.enqueue(track) },
@@ -595,17 +662,26 @@ private fun SettingsScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
 private fun TrackRow(
     vm: PlayerViewModel,
     t: TrackInfo,
+    modifier: Modifier = Modifier,
     onPlay: () -> Unit,
     onPlayNext: () -> Unit,
     onEnqueue: () -> Unit,
     onRemove: (() -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        if (pressed) 0.985f else 1f,
+        spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+        label = "track_row_press",
+    )
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onPlay)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onPlay)
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -634,12 +710,7 @@ private fun TrackRow(
             )
         }
         IconButton(onClick = { vm.toggleLiked(t) }) {
-            Icon(
-                if (vm.isLiked(t.id)) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                contentDescription = if (vm.isLiked(t.id)) "Unlike" else "Like",
-                tint = if (vm.isLiked(t.id)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
+            AnimatedHeart(vm.isLiked(t.id), Modifier.size(20.dp))
         }
         Box {
             IconButton(onClick = { menu = true }) {
@@ -678,6 +749,25 @@ private fun TrackRow(
 }
 
 @Composable
+private fun AnimatedHeart(liked: Boolean, modifier: Modifier = Modifier) {
+    AnimatedContent(
+        targetState = liked,
+        transitionSpec = {
+            (scaleIn(tween(150)) + fadeIn(tween(120))) togetherWith
+                (scaleOut(tween(100)) + fadeOut(tween(90)))
+        },
+        label = "like_toggle",
+    ) { selected ->
+        Icon(
+            if (selected) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+            contentDescription = if (selected) "Unlike song" else "Like song",
+            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
 private fun Cover(model: Any?, modifier: Modifier, corner: Dp) {
     AsyncImage(
         model = model,
@@ -709,6 +799,13 @@ private fun MiniPlayer(vm: PlayerViewModel, onOpen: () -> Unit) {
             artUrl = md.artworkUri?.toString().orEmpty(),
         )
     }
+    val openInteraction = remember { MutableInteractionSource() }
+    val openPressed by openInteraction.collectIsPressedAsState()
+    val openScale by animateFloatAsState(
+        if (openPressed) 0.985f else 1f,
+        spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+        label = "mini_player_press",
+    )
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
         color = Color.White.copy(alpha = 0.075f),
@@ -725,7 +822,8 @@ private fun MiniPlayer(vm: PlayerViewModel, onOpen: () -> Unit) {
             )
             Row(
                 Modifier
-                    .clickable(onClick = onOpen)
+                    .graphicsLayer { scaleX = openScale; scaleY = openScale }
+                    .clickable(interactionSource = openInteraction, indication = null, onClick = onOpen)
                     .padding(start = 10.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -747,11 +845,7 @@ private fun MiniPlayer(vm: PlayerViewModel, onOpen: () -> Unit) {
                     )
                 }
                 IconButton(onClick = { vm.toggleLiked(currentTrack) }) {
-                    Icon(
-                        if (vm.isLiked(item.mediaId)) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                        contentDescription = if (vm.isLiked(item.mediaId)) "Unlike song" else "Like song",
-                        tint = if (vm.isLiked(item.mediaId)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    AnimatedHeart(vm.isLiked(item.mediaId))
                 }
                 IconButton(onClick = vm::togglePlay) {
                     Icon(
@@ -813,10 +907,16 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                 contentAlignment = Alignment.Center,
             ) {
                 val side = minOf(maxWidth, maxHeight)
-                if (showQueue) {
-                    QueueList(vm)
-                } else {
-                    Cover(md.artworkUri, Modifier.size(side), 20.dp)
+                AnimatedContent(
+                    targetState = showQueue,
+                    transitionSpec = {
+                        (fadeIn(tween(160)) + scaleIn(tween(180), initialScale = 0.97f)) togetherWith
+                            (fadeOut(tween(110)) + scaleOut(tween(130), targetScale = 0.98f))
+                    },
+                    label = "player_art_queue",
+                ) { queueVisible ->
+                    if (queueVisible) QueueList(vm)
+                    else Cover(md.artworkUri, Modifier.size(side), 20.dp)
                 }
             }
 
@@ -831,11 +931,7 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 IconButton(onClick = { vm.toggleLiked(currentTrack) }) {
-                    Icon(
-                        if (vm.isLiked(item.mediaId)) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                        contentDescription = if (vm.isLiked(item.mediaId)) "Unlike song" else "Like song",
-                        tint = if (vm.isLiked(item.mediaId)) MaterialTheme.colorScheme.primary else dim,
-                    )
+                    AnimatedHeart(vm.isLiked(item.mediaId))
                 }
             }
             Text(

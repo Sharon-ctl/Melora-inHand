@@ -2,11 +2,13 @@ package app.melora.inhand
 
 import android.app.Application
 import android.app.DownloadManager
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Environment
+import android.content.pm.PackageInstaller
 import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -17,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.common.util.concurrent.ListenableFuture
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -112,6 +115,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     private var controller: MediaController? = null
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var cleared = false
     private var searchJob: Job? = null
     private var recommendationJob: Job? = null
     private var similarJob: Job? = null
@@ -162,20 +167,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         loadLibrary()
         loadRecommendations()
         loadSimilarSongs()
-        val context = getApplication<Application>()
-        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
-        future.addListener(
-            {
-                val c = runCatching { future.get() }.getOrNull() ?: return@addListener
-                controller = c
-                c.addListener(listener)
-                c.volume = savedVolume
-                if (c.mediaItemCount == 0) restoreLastPlayback(c)
-                sync(c)
-            },
-            ContextCompat.getMainExecutor(context),
-        )
+        connectController()
 
         // Keep the seek thumb and floating player progress visually smooth.
         viewModelScope.launch {
@@ -192,6 +184,30 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 delay(33)
             }
         }
+    }
+
+    private fun connectController() {
+        if (cleared || controller != null || controllerFuture != null) return
+        val context = getApplication<Application>()
+        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        val future = MediaController.Builder(context, token).buildAsync()
+        controllerFuture = future
+        future.addListener(
+            {
+                controllerFuture = null
+                val c = runCatching { future.get() }.getOrNull() ?: return@addListener
+                if (cleared) {
+                    c.release()
+                    return@addListener
+                }
+                controller = c
+                c.addListener(listener)
+                c.volume = savedVolume
+                if (c.mediaItemCount == 0) restoreLastPlayback(c)
+                sync(c)
+            },
+            ContextCompat.getMainExecutor(context),
+        )
     }
 
     private fun sync(p: Player) {
@@ -382,7 +398,15 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onHostResume() {
-        if (!waitingForInstallPermission) return
+        val preferences = getApplication<Application>().getSharedPreferences("melora_settings", Context.MODE_PRIVATE)
+        preferences.getString("update_install_status", null)?.let { status ->
+            updateMessage = status
+            preferences.edit().remove("update_install_status").apply()
+        }
+        if (!waitingForInstallPermission) {
+            connectController()
+            return
+        }
         waitingForInstallPermission = false
         if (getApplication<Application>().packageManager.canRequestPackageInstalls()) {
             availableUpdate?.let(::queueUpdateDownload)
@@ -461,15 +485,90 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             updateMessage = "The downloaded APK could not be opened. Download it again."
             return
         }
-        try {
-            val installIntent = Intent(Intent.ACTION_VIEW)
-                .setDataAndType(apkUri, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            context.startActivity(installIntent)
-            updateMessage = "Follow Android’s prompts to finish installing."
-        } catch (_: Exception) {
-            updateMessage = "Android couldn’t open the installer. You can open the downloaded APK from Downloads."
+        updateDownloadJob?.cancel()
+        updateMessage = "Preparing the update for Android…"
+        viewModelScope.launch {
+            var staged: StagedInstall? = null
+            try {
+                val prepared = withContext(Dispatchers.IO) { stageUpdate(manager, id, apkUri) }
+                staged = prepared
+                stopPlaybackForInstaller()
+                updateMessage = "Playback is paused while Android installs the update. Follow the installer prompts."
+                val callback = Intent(context, UpdateInstallReceiver::class.java)
+                    .setAction(UpdateInstallReceiver.ACTION_INSTALL_STATUS)
+                    .setData(Uri.parse("melora://install/${prepared.sessionId}"))
+                val pending = PendingIntent.getBroadcast(
+                    context,
+                    prepared.sessionId,
+                    callback,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                )
+                prepared.installer.openSession(prepared.sessionId).use { it.commit(pending.intentSender) }
+                staged = null // PackageInstaller owns the committed session.
+            } catch (e: Exception) {
+                staged?.let { runCatching { it.installer.abandonSession(it.sessionId) } }
+                updateMessage = "Android couldn’t install this update: ${e.message ?: "try downloading it again"}."
+            }
         }
+    }
+
+    private fun stageUpdate(manager: DownloadManager, id: Long, apkUri: Uri): StagedInstall {
+        val context = getApplication<Application>()
+        val size = manager.query(DownloadManager.Query().setFilterById(id)).use { cursor ->
+            if (cursor != null && cursor.moveToFirst()) {
+                cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+            } else -1L
+        }
+        require(size in 1..MAX_UPDATE_APK_BYTES) { "Update APK has an unexpected size" }
+        val installer = context.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(context.packageName)
+            setSize(size)
+        }
+        val sessionId = installer.createSession(params)
+        try {
+            installer.openSession(sessionId).use { session ->
+                val input = context.contentResolver.openInputStream(apkUri)
+                    ?: error("Downloaded APK is not readable")
+                input.use { source ->
+                    session.openWrite("base.apk", 0L, size).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var copied = 0L
+                        while (true) {
+                            val count = source.read(buffer)
+                            if (count < 0) break
+                            copied += count
+                            require(copied <= MAX_UPDATE_APK_BYTES) { "Update APK exceeded the size limit" }
+                            output.write(buffer, 0, count)
+                        }
+                        require(copied == size) { "Downloaded APK was incomplete" }
+                        session.fsync(output)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            installer.abandonSession(sessionId)
+            throw e
+        }
+        return StagedInstall(installer, sessionId)
+    }
+
+    private fun stopPlaybackForInstaller() {
+        autoplayEnabled = false
+        cancelAutoplayRequest()
+        controllerFuture?.cancel(true)
+        controllerFuture = null
+        controller?.let { c ->
+            persistPlayback(c)
+            c.pause()
+            persistPlayback(c)
+            c.removeListener(listener)
+            c.release()
+        }
+        controller = null
+        getApplication<Application>().stopService(Intent(getApplication(), PlaybackService::class.java))
+        playing = false
+        buffering = false
     }
 
     private fun versionCodeFromTag(tag: String): Int? {
@@ -478,6 +577,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             parts[1].toInt() * 1_000_000 + parts[2].toInt() * 1_000 + parts[3].toInt()
         }.getOrNull()
     }
+
+    private companion object {
+        const val MAX_UPDATE_APK_BYTES = 150L * 1024L * 1024L
+    }
+
+    private data class StagedInstall(val installer: PackageInstaller, val sessionId: Int)
 
     private fun loadRecommendations() {
         recommendationJob?.cancel()
@@ -506,10 +611,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun isLiked(id: String): Boolean = likedTracks.any { it.id == id }
 
     fun toggleLiked(track: TrackInfo) {
-        likedTracks = if (isLiked(track.id)) likedTracks.filterNot { it.id == track.id }
+        val removing = isLiked(track.id)
+        likedTracks = if (removing) likedTracks.filterNot { it.id == track.id }
         else listOf(track) + likedTracks
         saveLibrary()
         loadSimilarSongs()
+        message = if (removing) "Removed from liked songs" else "Added to liked songs"
     }
 
     private fun loadSimilarSongs() {
@@ -544,6 +651,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
         playlists = playlists + (clean to emptyList())
         saveLibrary()
+        message = "Created $clean"
     }
 
     fun addToPlaylist(name: String, track: TrackInfo) {
@@ -755,6 +863,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        cleared = true
+        controllerFuture?.cancel(false)
+        controllerFuture = null
+        autoplayEnabled = false
+        cancelAutoplayRequest()
         persistCurrentPlayback()
         controller?.removeListener(listener)
         controller?.release()

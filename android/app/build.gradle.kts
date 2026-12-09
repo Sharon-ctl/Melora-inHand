@@ -12,12 +12,24 @@ android {
         applicationId = "app.melora.inhand"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.0.5"
+        versionCode = 6
+        versionName = "0.0.6"
 
         // The Rust library is built by scripts/build-core.sh into src/main/jniLibs.
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        }
+    }
+
+    signingConfigs {
+        create("stableRelease") {
+            val keyStorePath = providers.environmentVariable("MELORA_SIGNING_STORE_FILE").orNull
+            if (!keyStorePath.isNullOrBlank()) {
+                storeFile = file(keyStorePath)
+                storePassword = providers.environmentVariable("MELORA_SIGNING_STORE_PASSWORD").orNull
+                keyAlias = providers.environmentVariable("MELORA_SIGNING_KEY_ALIAS").orNull
+                keyPassword = providers.environmentVariable("MELORA_SIGNING_KEY_PASSWORD").orNull
+            }
         }
     }
 
@@ -29,9 +41,12 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            // v1 is sideloaded from GitHub Releases. Swap in a real keystore
-            // before publishing anywhere that cares about signing identity.
-            signingConfig = signingConfigs.getByName("debug")
+            // CI releases use the persistent keystore; local/PR builds fall back to debug signing.
+            signingConfig = if (providers.environmentVariable("MELORA_SIGNING_STORE_FILE").isPresent) {
+                signingConfigs.getByName("stableRelease")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
