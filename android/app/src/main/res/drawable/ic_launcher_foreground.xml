@@ -5,10 +5,10 @@
     android:viewportWidth="24"
     android:viewportHeight="24">
     <group
-        android:scaleX="0.8"
-        android:scaleY="0.8"
-        android:translateX="2.4"
-        android:translateY="2.4">
+        android:scaleX="0.74"
+        android:scaleY="0.74"
+        android:translateX="3.12"
+        android:translateY="3.12">
         <!-- Google Material Icons "music_note" (Apache-2.0), as used by Melora-Desk. -->
         <path
             android:fillColor="#FFFFFFFF"

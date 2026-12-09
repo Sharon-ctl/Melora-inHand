@@ -27,6 +27,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -127,6 +128,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var autoplayEnabled = false
     private var autoplayJob: Job? = null
     private var autoplayGeneration = 0
+    private var autoplayRequestForId: String? = null
+    private var autoplayCandidateForId: String? = null
+    private var autoplayCandidate: TrackInfo? = null
+    private val recentlyPlayedIds = linkedSetOf<String>()
     private val priorityQueueIds = mutableListOf<String>()
 
     private val listener = object : Player.Listener {
@@ -141,10 +146,26 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val c = controller ?: return
-            mediaItem?.mediaId?.let { id -> priorityQueueIds.remove(id) }
+            mediaItem?.mediaId?.let { id ->
+                priorityQueueIds.remove(id)
+                rememberRecentlyPlayed(id)
+                if (autoplayEnabled && autoplayCandidateForId != id && autoplayRequestForId != id) {
+                    cancelAutoplayRequest()
+                    prefetchAutoplay(id)
+                }
+            }
             sync(c)
-            if (autoplayEnabled && mediaItem != null && !c.hasNextMediaItem()) {
-                queueOneAutoplay(mediaItem.mediaId)
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState != Player.STATE_ENDED) return
+            val c = controller ?: return
+            if (!autoplayEnabled || c.hasNextMediaItem()) return
+            val id = c.currentMediaItem?.mediaId ?: return
+            if (autoplayCandidateForId == id) {
+                autoplayCandidate?.let { startAutoplayFromEnd(c, id, it) }
+            } else if (autoplayRequestForId != id) {
+                prefetchAutoplay(id)
             }
         }
 
@@ -580,6 +601,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val MAX_UPDATE_APK_BYTES = 150L * 1024L * 1024L
+        const val MAX_RECENTLY_PLAYED = 50
     }
 
     private data class StagedInstall(val installer: PackageInstaller, val sessionId: Int)
@@ -729,7 +751,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- playback ----
 
-    /** Plays [t] and keeps only one YouTube Music autoplay track ahead. */
+    /** Starts [t]. Suggestions are prepared in memory and enter the queue only at track end. */
     fun play(t: TrackInfo) {
         val c = controller ?: return
         autoplayEnabled = true
@@ -738,7 +760,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         c.setMediaItem(t.toItem())
         c.prepare()
         c.play()
-        queueOneAutoplay(t.id)
+        prefetchAutoplay(t.id)
     }
 
     /** Plays a saved playlist in its own order, without YouTube autoplay tracks. */
@@ -755,31 +777,106 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         c.play()
     }
 
-    private fun queueOneAutoplay(videoId: String) {
-        if (!autoplayEnabled || autoplayJob?.isActive == true) return
-        val generation = ++autoplayGeneration
+    private fun prefetchAutoplay(videoId: String) {
+        if (!autoplayEnabled || autoplayCandidateForId == videoId || autoplayRequestForId == videoId) return
+        cancelAutoplayRequest()
+        val generation = autoplayGeneration
+        val currentItem = controller?.currentMediaItem?.takeIf { it.mediaId == videoId }
+        val excludedIds = recentlyPlayedIds.toMutableSet().apply {
+            add(videoId)
+            controller?.let { player ->
+                repeat(player.mediaItemCount) { index -> add(player.getMediaItemAt(index).mediaId) }
+            }
+        }
+        autoplayRequestForId = videoId
         autoplayJob = viewModelScope.launch {
             try {
                 val next = withContext(Dispatchers.IO) {
-                    engine.upNext(videoId).firstOrNull { it.id != videoId }
+                    findFreshAutoplayCandidate(videoId, currentItem, excludedIds)
                 }
                 val c = controller ?: return@launch
-                if (autoplayEnabled && c.currentMediaItem?.mediaId == videoId && next != null) {
-                    // Manual queue items stay ahead; exactly one suggested track follows them.
-                    c.addMediaItem(next.toItem())
+                if (generation == autoplayGeneration && autoplayEnabled && c.currentMediaItem?.mediaId == videoId) {
+                    autoplayCandidateForId = videoId
+                    autoplayCandidate = next
+                    if (c.playbackState == Player.STATE_ENDED && !c.hasNextMediaItem()) {
+                        next?.let { startAutoplayFromEnd(c, videoId, it) }
+                    }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: MeloraException) {
-                // Keep the current playback alive if autoplay lookup fails.
+                // Keep the current playback intact if suggestion lookup fails.
             } finally {
                 if (generation == autoplayGeneration) {
                     autoplayJob = null
+                    autoplayRequestForId = null
                     val c = controller
                     val currentId = c?.currentMediaItem?.mediaId
-                    if (autoplayEnabled && currentId != null && currentId != videoId && c?.hasNextMediaItem() == false) {
-                        queueOneAutoplay(currentId)
+                    if (autoplayEnabled && currentId != null && currentId != videoId && c != null &&
+                        c.playbackState == Player.STATE_ENDED && !c.hasNextMediaItem()
+                    ) {
+                        prefetchAutoplay(currentId)
                     }
                 }
             }
+        }
+    }
+
+    private suspend fun findFreshAutoplayCandidate(
+        videoId: String,
+        currentItem: MediaItem?,
+        excludedIds: Set<String>,
+    ): TrackInfo? {
+        fun fresh(track: TrackInfo) = track.id != videoId && track.id !in excludedIds
+        fun choose(tracks: List<TrackInfo>) = tracks.firstOrNull(::fresh)
+
+        val upNext = try {
+            engine.upNext(videoId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: MeloraException) {
+            emptyList()
+        }
+        choose(upNext)?.let { return it }
+
+        val artist = currentItem?.mediaMetadata?.artist?.toString().orEmpty().trim()
+        val title = currentItem?.mediaMetadata?.title?.toString().orEmpty().trim()
+        val queries = listOf(
+            artist.takeIf { it.isNotBlank() }?.let { "$it songs" },
+            title.takeIf { it.isNotBlank() && artist.isNotBlank() }?.let { "$it $artist" },
+            "popular songs",
+        ).filterNotNull().distinct()
+        for (query in queries) {
+            val results = try {
+                engine.search(query)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: MeloraException) {
+                emptyList()
+            }
+            choose(results)?.let { return it }
+        }
+        return null
+    }
+
+    private fun startAutoplayFromEnd(player: Player, videoId: String, track: TrackInfo) {
+        if (!autoplayEnabled || player.playbackState != Player.STATE_ENDED ||
+            player.currentMediaItem?.mediaId != videoId || player.hasNextMediaItem()
+        ) return
+
+        autoplayCandidate = null
+        autoplayCandidateForId = null
+        val nextIndex = player.mediaItemCount
+        player.addMediaItem(track.toItem())
+        player.seekToDefaultPosition(nextIndex)
+        player.play()
+    }
+
+    private fun rememberRecentlyPlayed(id: String) {
+        recentlyPlayedIds.remove(id)
+        recentlyPlayedIds.add(id)
+        while (recentlyPlayedIds.size > MAX_RECENTLY_PLAYED) {
+            recentlyPlayedIds.remove(recentlyPlayedIds.first())
         }
     }
 
@@ -787,6 +884,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         autoplayGeneration++
         autoplayJob?.cancel()
         autoplayJob = null
+        autoplayRequestForId = null
+        autoplayCandidateForId = null
+        autoplayCandidate = null
     }
 
     fun playNext(t: TrackInfo) {
@@ -836,9 +936,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val removedId = c.getMediaItemAt(index).mediaId
         c.removeMediaItem(index)
         priorityQueueIds.remove(removedId)
-        if (autoplayEnabled && !c.hasNextMediaItem()) {
-            c.currentMediaItem?.mediaId?.let(::queueOneAutoplay)
-        }
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
