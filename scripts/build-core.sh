@@ -21,7 +21,14 @@ cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 \
 #    nothing and still exits 0). The bindings are the same for every platform,
 #    so read them from an unstripped host build instead.
 cargo build -p melora-ffi
-HOST_LIB="$(ls target/debug/libmelora_ffi.so target/debug/libmelora_ffi.dylib 2>/dev/null | head -n 1)"
+if [ -f target/debug/libmelora_ffi.so ]; then
+  HOST_LIB=target/debug/libmelora_ffi.so
+elif [ -f target/debug/libmelora_ffi.dylib ]; then
+  HOST_LIB=target/debug/libmelora_ffi.dylib
+else
+  echo "error: cargo build did not produce the host melora_ffi library" >&2
+  exit 1
+fi
 cargo run -p uniffi-bindgen -- generate \
   --library "$HOST_LIB" \
   --language kotlin \
