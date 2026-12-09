@@ -9,6 +9,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -62,7 +66,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.DropdownMenu
@@ -75,8 +78,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -98,9 +99,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
@@ -110,6 +112,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.media3.common.Player
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
@@ -229,20 +237,21 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
         confirmButton = { TextButton(onClick = { categoryDialog = "" }) { Text("Done") } },
     )
     Box(modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF21141F), Color(0xFF111117), Color(0xFF0E0E12)))))
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
         Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Good music,\nright here.", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(4.dp))
-                    Text("Your next favorite is a play away", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Melora", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                 }
-                Box(Modifier.size(48.dp).clip(CircleShape).background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, Color(0xFF9A66FF)))), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_launcher_foreground),
                         contentDescription = "Melora logo",
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(29.dp),
                     )
                 }
@@ -274,23 +283,6 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
                             FilterChip(selected = selectedLanguage != "All languages", onClick = { categoryDialog = "language" }, label = { Text("Language · ${selectedLanguage.removePrefix("All languages").ifBlank { "All" }}") })
                             FilterChip(selected = selectedArtist != "All artists", onClick = { categoryDialog = "artist" }, label = { Text("Artist · ${selectedArtist.removePrefix("All artists").ifBlank { "All" }}") })
                             FilterChip(selected = selectedGenre != "All genres", onClick = { categoryDialog = "genre" }, label = { Text("Genre · ${selectedGenre.removePrefix("All genres").ifBlank { "All" }}") })
-                        }
-                    }
-                    item {
-                        Spacer(Modifier.height(18.dp))
-                        GlassCard(Modifier.fillMaxWidth(), onClick = { vm.refreshRecommendations() }) {
-                            Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("MADE FOR YOUR MOMENT", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                    Spacer(Modifier.height(7.dp))
-                                    Text("Find your\nnext repeat", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                                    Spacer(Modifier.height(6.dp))
-                                    Text("Fresh picks from YouTube Music", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Box(Modifier.size(86.dp).clip(RoundedCornerShape(24.dp)).background(Brush.linearGradient(listOf(Color(0x66FF4D8D), Color(0x553E75FF)))), contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Filled.MusicNote, null, tint = Color.White, modifier = Modifier.size(42.dp))
-                                }
-                            }
                         }
                     }
                     if (vm.similarTracks.isNotEmpty()) item {
@@ -405,8 +397,8 @@ private fun LibraryScreen(
                 item {
                     GlassCard(Modifier.fillMaxWidth(), onClick = onOpenLiked) {
                         Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(58.dp).clip(RoundedCornerShape(16.dp)).background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, Color(0xFF8D6BFF)))), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.Favorite, null, tint = Color.White, modifier = Modifier.size(28.dp))
+                            Box(Modifier.size(58.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.Favorite, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
                             }
                             Column(Modifier.weight(1f).padding(start = 14.dp)) {
                                 Text("Liked songs", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -779,7 +771,6 @@ private fun MiniPlayer(vm: PlayerViewModel, onOpen: () -> Unit) {
 // ------------------------------------------------------------ now playing
 
 @Composable
-@OptIn(ExperimentalMaterial3Api::class)
 private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
     val item = vm.current ?: return
     val md = item.mediaMetadata
@@ -798,7 +789,8 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
 
     Surface(
         modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         shape = RoundedCornerShape(32.dp),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
     ) {
@@ -872,16 +864,13 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                         tint = dim,
                     )
                 }
-                Slider(
+                MeloraSlider(
                     value = vm.volume,
                     onValueChange = vm::updatePlayerVolume,
                     onValueChangeFinished = vm::persistVolume,
                     modifier = Modifier.width(76.dp),
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                    ),
-                    thumb = { SliderDot(MaterialTheme.colorScheme.primary, 10.dp) },
+                    accent = MaterialTheme.colorScheme.primary,
+                    thumbDiameter = 10.dp,
                 )
                 IconButton(onClick = vm::openAudioOutputPicker) {
                     Icon(Icons.Filled.SpeakerGroup, contentDescription = "Choose audio output", tint = dim)
@@ -949,7 +938,6 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
 }
 
 @Composable
-@OptIn(ExperimentalMaterial3Api::class)
 private fun PlaybackProgress(vm: PlayerViewModel, dim: Color) {
     var scrub by remember { mutableStateOf<Float?>(null) }
     val duration = vm.durationMs
@@ -958,7 +946,7 @@ private fun PlaybackProgress(vm: PlayerViewModel, dim: Color) {
     val shownPosition = scrub?.let { (it * duration).toLong() } ?: position
     val primary = MaterialTheme.colorScheme.primary
 
-    Slider(
+    MeloraSlider(
         value = scrub ?: fraction,
         onValueChange = { scrub = it },
         onValueChangeFinished = {
@@ -966,11 +954,9 @@ private fun PlaybackProgress(vm: PlayerViewModel, dim: Color) {
             if (target != null && duration > 0) vm.seekTo((target * duration).toLong())
             scrub = null
         },
-        colors = SliderDefaults.colors(
-            thumbColor = primary,
-            activeTrackColor = primary,
-        ),
-        thumb = { SliderDot(primary, 12.dp, outlined = true) },
+        accent = primary,
+        thumbDiameter = 13.dp,
+        outlinedThumb = true,
     )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(formatClock(shownPosition), style = MaterialTheme.typography.labelMedium, color = dim)
@@ -979,18 +965,69 @@ private fun PlaybackProgress(vm: PlayerViewModel, dim: Color) {
 }
 
 @Composable
-private fun SliderDot(color: Color, diameter: Dp, outlined: Boolean = false) {
-    Canvas(Modifier.size(diameter + 8.dp)) {
-        val radius = diameter.toPx() / 2f
-        drawCircle(color = color, radius = radius)
-        if (outlined) {
-            val stroke = 1.5.dp.toPx()
-            drawCircle(
-                color = Color.White.copy(alpha = 0.9f),
-                radius = radius - stroke / 2f,
-                style = Stroke(width = stroke),
-            )
+private fun MeloraSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+    accent: Color,
+    thumbDiameter: Dp,
+    outlinedThumb: Boolean = false,
+) {
+    val currentValue by rememberUpdatedState(value.coerceIn(0f, 1f))
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+    val currentOnFinished by rememberUpdatedState(onValueChangeFinished)
+    val density = LocalDensity.current
+    val insetPx = with(density) { (thumbDiameter / 2f + 1.dp).toPx() }
+    val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
+    val thumbStroke = with(density) { 1.5.dp.toPx() }
+
+    val touchModifier = Modifier.pointerInput(insetPx) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val range = (size.width - insetPx * 2f).coerceAtLeast(1f)
+            fun updateFromX(x: Float) {
+                currentOnValueChange(((x - insetPx) / range).coerceIn(0f, 1f))
+            }
+            updateFromX(down.position.x)
+            val drag = awaitTouchSlopOrCancellation(down.id) { change, _ ->
+                change.consume()
+                updateFromX(change.position.x)
+            }
+            if (drag != null) {
+                horizontalDrag(down.id) { change ->
+                    updateFromX(change.position.x)
+                    change.consume()
+                }
+            }
+            currentOnFinished()
         }
+    }
+
+    Canvas(
+        modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .then(touchModifier)
+            .semantics {
+                role = Role.Slider
+                progressBarRangeInfo = ProgressBarRangeInfo(currentValue, 0f..1f)
+                setProgress { target ->
+                    currentOnValueChange(target.coerceIn(0f, 1f))
+                    currentOnFinished()
+                    true
+                }
+            },
+    ) {
+        val centerY = size.height / 2f
+        val startX = insetPx
+        val endX = (size.width - insetPx).coerceAtLeast(startX + 1f)
+        val thumbX = startX + (endX - startX) * currentValue
+        drawLine(trackColor, Offset(startX, centerY), Offset(endX, centerY), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
+        drawLine(accent, Offset(startX, centerY), Offset(thumbX, centerY), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
+        val radius = thumbDiameter.toPx() / 2f
+        if (outlinedThumb) drawCircle(Color.White.copy(alpha = 0.92f), radius = radius + thumbStroke, center = Offset(thumbX, centerY))
+        drawCircle(accent, radius = radius, center = Offset(thumbX, centerY))
     }
 }
 

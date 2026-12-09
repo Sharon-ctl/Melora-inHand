@@ -8,10 +8,14 @@ import androidx.compose.ui.graphics.Color
 data class MeloraAccentOption(val name: String, val color: Color)
 
 val MeloraAccentOptions = listOf(
-    MeloraAccentOption("Melora pink", Color(0xFFFF4D8D)),
-    MeloraAccentOption("Ocean blue", Color(0xFF5C9DFF)),
-    MeloraAccentOption("Mint green", Color(0xFF46CFA6)),
-    MeloraAccentOption("Soft violet", Color(0xFFAA83FF)),
+    MeloraAccentOption("Rose", Color(0xFFD98A9B)),
+    MeloraAccentOption("Blue", Color(0xFF7DADD2)),
+    MeloraAccentOption("Sage", Color(0xFF8FB89A)),
+    MeloraAccentOption("Violet", Color(0xFFA99BCF)),
+    MeloraAccentOption("Amber", Color(0xFFD2AD75)),
+    MeloraAccentOption("Teal", Color(0xFF74B6AE)),
+    MeloraAccentOption("Coral", Color(0xFFD78A72)),
+    MeloraAccentOption("Slate", Color(0xFF9BAFC2)),
 )
 
 @Composable
