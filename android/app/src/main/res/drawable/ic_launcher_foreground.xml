@@ -5,17 +5,13 @@
     android:viewportWidth="24"
     android:viewportHeight="24">
     <group
-        android:scaleX="0.86"
-        android:scaleY="0.86"
-        android:translateX="1.68"
-        android:translateY="1.68">
-        <!-- Melora monogram: a continuous, rounded M drawn as a sound pulse. -->
+        android:scaleX="0.8"
+        android:scaleY="0.8"
+        android:translateX="2.4"
+        android:translateY="2.4">
+        <!-- Google Material Icons "music_note" (Apache-2.0), as used by Melora-Desk. -->
         <path
-            android:fillColor="@android:color/transparent"
-            android:pathData="M4.5,18V6.5L12,14l7.5,-7.5V18"
-            android:strokeColor="#FFFFFFFF"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:strokeWidth="2.25" />
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z" />
     </group>
 </vector>

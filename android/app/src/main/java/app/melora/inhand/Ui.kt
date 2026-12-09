@@ -45,7 +45,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -115,6 +114,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
@@ -284,17 +284,7 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
                 Column(Modifier.weight(1f)) {
                     Text("Melora", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                 }
-                Box(
-                    Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_launcher_foreground),
-                        contentDescription = "Melora logo",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(29.dp),
-                    )
-                }
+                MeloraLogo(Modifier.size(48.dp), 16.dp)
             }
             Spacer(Modifier.height(18.dp))
             OutlinedTextField(
@@ -620,7 +610,7 @@ private fun SettingsScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Android may require uninstalling the current app before installing a release APK because releases use CI debug signing.",
+                        "Release updates work with apps signed by Melora’s stable release key. A one-time reinstall may be needed for older builds.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -630,11 +620,7 @@ private fun SettingsScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
         item {
             GlassCard(Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_launcher_foreground),
-                        contentDescription = null,
-                        modifier = Modifier.size(42.dp),
-                    )
+                    MeloraLogo(Modifier.size(42.dp), 14.dp)
                     Column(Modifier.padding(start = 12.dp)) {
                         Text("Melora inHand", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Text("Music, simply yours.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -655,6 +641,23 @@ private fun SettingsScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MeloraLogo(modifier: Modifier = Modifier, cornerRadius: Dp = 14.dp) {
+    Box(
+        modifier.clip(RoundedCornerShape(cornerRadius)).background(
+            Brush.linearGradient(listOf(Color(0xFFF44577), Color(0xFF9C3EC5))),
+        ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_launcher_foreground),
+            contentDescription = "Melora logo",
+            tint = Color.White,
+            modifier = Modifier.fillMaxSize().padding(cornerRadius * 0.28f),
+        )
     }
 }
 
