@@ -62,6 +62,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     // Home and library
     var recommendations by mutableStateOf<List<TrackInfo>>(emptyList())
         private set
+    var similarTracks by mutableStateOf<List<TrackInfo>>(emptyList())
+        private set
     var loadingRecommendations by mutableStateOf(false)
         private set
     var likedTracks by mutableStateOf<List<TrackInfo>>(emptyList())
@@ -106,12 +108,40 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var repeatMode by mutableIntStateOf(Player.REPEAT_MODE_OFF)
         private set
+    var volume by mutableFloatStateOf(1f)
+        private set
 
     private var controller: MediaController? = null
     private var searchJob: Job? = null
+    private var recommendationJob: Job? = null
+    private var similarJob: Job? = null
+    private var recommendationQuery = "popular songs"
+    private var lastPersistedId = ""
+    private var lastPersistedPositionMs = -1L
+    private var savedVolume = 1f
+    private var autoplayEnabled = false
+    private var autoplayJob: Job? = null
+    private var autoplayGeneration = 0
+    private val priorityQueueIds = mutableListOf<String>()
 
     private val listener = object : Player.Listener {
-        override fun onEvents(player: Player, events: Player.Events) = sync(player)
+        override fun onEvents(player: Player, events: Player.Events) {
+            sync(player)
+            if (player.playbackState != Player.STATE_READY || !player.isPlaying) persistPlayback(player)
+        }
+
+        override fun onVolumeChanged(volume: Float) {
+            this@PlayerViewModel.volume = volume
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val c = controller ?: return
+            mediaItem?.mediaId?.let { id -> priorityQueueIds.remove(id) }
+            sync(c)
+            if (autoplayEnabled && mediaItem != null && !c.hasNextMediaItem()) {
+                queueOneAutoplay(mediaItem.mediaId)
+            }
+        }
 
         override fun onPlayerError(error: PlaybackException) {
             message = "Couldn't play that track"
@@ -124,8 +154,14 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             .getSharedPreferences("melora_settings", Context.MODE_PRIVATE)
             .getInt("accent_color", 0)
             .coerceIn(MeloraAccentOptions.indices)
+        savedVolume = getApplication<Application>()
+            .getSharedPreferences("melora_settings", Context.MODE_PRIVATE)
+            .getFloat("player_volume", 1f)
+            .coerceIn(0f, 1f)
+        volume = savedVolume
         loadLibrary()
         loadRecommendations()
+        loadSimilarSongs()
         val context = getApplication<Application>()
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
@@ -134,16 +170,26 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 val c = runCatching { future.get() }.getOrNull() ?: return@addListener
                 controller = c
                 c.addListener(listener)
+                c.volume = savedVolume
+                if (c.mediaItemCount == 0) restoreLastPlayback(c)
                 sync(c)
             },
             ContextCompat.getMainExecutor(context),
         )
 
-        // Smooth progress while playing.
+        // Keep the seek thumb and floating player progress visually smooth.
         viewModelScope.launch {
+            var lastSavedAt = 0L
             while (isActive) {
-                controller?.let { if (it.isPlaying) positionMs = it.currentPosition }
-                delay(250)
+                controller?.let {
+                    if (it.isPlaying) positionMs = it.currentPosition
+                    val now = System.currentTimeMillis()
+                    if (now - lastSavedAt >= 1_000L) {
+                        persistPlayback(it)
+                        lastSavedAt = now
+                    }
+                }
+                delay(33)
             }
         }
     }
@@ -161,6 +207,74 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         queueIndex = p.currentMediaItemIndex
         shuffle = p.shuffleModeEnabled
         repeatMode = p.repeatMode
+        volume = p.volume
+    }
+
+    private fun persistPlayback(player: Player) {
+        val item = player.currentMediaItem ?: return
+        val id = item.mediaId
+        val position = player.currentPosition.coerceAtLeast(0L)
+        if (id == lastPersistedId && kotlin.math.abs(position - lastPersistedPositionMs) < 1_000L) return
+        val metadata = item.mediaMetadata
+        getApplication<Application>().getSharedPreferences("melora_playback", Context.MODE_PRIVATE)
+            .edit()
+            .putString("id", id)
+            .putString("title", metadata.title?.toString().orEmpty())
+            .putString("artist", metadata.artist?.toString().orEmpty())
+            .putString("art", metadata.artworkUri?.toString().orEmpty())
+            .putLong("duration", metadata.durationMs?.coerceAtLeast(0L) ?: 0L)
+            .putLong("position", position)
+            .apply()
+        lastPersistedId = id
+        lastPersistedPositionMs = position
+    }
+
+    private fun restoreLastPlayback(player: Player) {
+        val prefs = getApplication<Application>().getSharedPreferences("melora_playback", Context.MODE_PRIVATE)
+        val id = prefs.getString("id", null)?.takeIf { it.isNotBlank() } ?: return
+        val durationMs = prefs.getLong("duration", 0L).coerceAtLeast(0L)
+        val track = TrackInfo(
+            id = id,
+            title = prefs.getString("title", "") ?: "",
+            artist = prefs.getString("artist", "") ?: "",
+            durationSecs = durationMs.takeIf { it > 0L }?.div(1000L)?.toUInt(),
+            artUrl = prefs.getString("art", "") ?: "",
+        )
+        val position = prefs.getLong("position", 0L).coerceAtLeast(0L)
+        player.setMediaItem(track.toItem())
+        player.prepare()
+        player.seekTo(position)
+        lastPersistedId = id
+        lastPersistedPositionMs = position
+    }
+
+    fun persistCurrentPlayback() {
+        controller?.let(::persistPlayback)
+    }
+
+    fun setVolume(value: Float) {
+        val normalized = value.coerceIn(0f, 1f)
+        controller?.volume = normalized
+        volume = normalized
+        savedVolume = normalized
+    }
+
+    fun persistVolume() {
+        getApplication<Application>().getSharedPreferences("melora_settings", Context.MODE_PRIVATE)
+            .edit().putFloat("player_volume", volume).apply()
+    }
+
+    fun openAudioOutputPicker() {
+        val context = getApplication<Application>()
+        val outputIntent = Intent("com.android.settings.panel.action.MEDIA_OUTPUT")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            context.startActivity(outputIntent)
+        } catch (_: Exception) {
+            runCatching {
+                context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }.onFailure { message = "Open Android Settings to choose an audio device" }
+        }
     }
 
     // ---- search ----
@@ -366,16 +480,23 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun loadRecommendations() {
-        viewModelScope.launch {
+        recommendationJob?.cancel()
+        val query = recommendationQuery
+        recommendationJob = viewModelScope.launch {
             loadingRecommendations = true
             try {
-                recommendations = withContext(Dispatchers.IO) { engine.search("popular songs") }
+                recommendations = withContext(Dispatchers.IO) { engine.search(query) }
             } catch (_: MeloraException) {
                 // Keep the home screen useful if the service is temporarily offline.
             } finally {
-                loadingRecommendations = false
+                if (isActive) loadingRecommendations = false
             }
         }
+    }
+
+    fun searchRecommendations(query: String) {
+        recommendationQuery = query.trim().ifBlank { "popular songs" }
+        loadRecommendations()
     }
 
     fun refreshRecommendations() {
@@ -388,6 +509,30 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         likedTracks = if (isLiked(track.id)) likedTracks.filterNot { it.id == track.id }
         else listOf(track) + likedTracks
         saveLibrary()
+        loadSimilarSongs()
+    }
+
+    private fun loadSimilarSongs() {
+        similarJob?.cancel()
+        val liked = likedTracks.take(3)
+        if (liked.isEmpty()) {
+            similarTracks = emptyList()
+            return
+        }
+        similarJob = viewModelScope.launch {
+            similarTracks = withContext(Dispatchers.IO) {
+                val likedIds = likedTracks.mapTo(mutableSetOf()) { it.id }
+                val seen = likedIds.toMutableSet()
+                buildList {
+                    liked.forEach { track ->
+                        val similar = runCatching { engine.upNext(track.id) }.getOrDefault(emptyList())
+                        similar.forEach { candidate ->
+                            if (seen.add(candidate.id)) add(candidate)
+                        }
+                    }
+                }.take(12)
+            }
+        }
     }
 
     fun createPlaylist(name: String) {
@@ -476,33 +621,86 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- playback ----
 
-    /** Plays [t] now and fills the queue with what YouTube Music would play next. */
+    /** Plays [t] and keeps only one YouTube Music autoplay track ahead. */
     fun play(t: TrackInfo) {
         val c = controller ?: return
+        autoplayEnabled = true
+        priorityQueueIds.clear()
+        cancelAutoplayRequest()
         c.setMediaItem(t.toItem())
         c.prepare()
         c.play()
-        viewModelScope.launch {
+        queueOneAutoplay(t.id)
+    }
+
+    /** Plays a saved playlist in its own order, without YouTube autoplay tracks. */
+    fun playCollection(tracks: List<TrackInfo>, startIndex: Int = 0) {
+        val c = controller ?: return
+        if (tracks.isEmpty()) return
+        autoplayEnabled = false
+        cancelAutoplayRequest()
+        priorityQueueIds.clear()
+        val items = tracks.map { it.toItem() }
+        val index = startIndex.coerceIn(items.indices)
+        c.setMediaItems(items, index, 0L)
+        c.prepare()
+        c.play()
+    }
+
+    private fun queueOneAutoplay(videoId: String) {
+        if (!autoplayEnabled || autoplayJob?.isActive == true) return
+        val generation = ++autoplayGeneration
+        autoplayJob = viewModelScope.launch {
             try {
-                val next = withContext(Dispatchers.IO) { engine.upNext(t.id) }
-                val cc = controller ?: return@launch
-                if (cc.currentMediaItem?.mediaId == t.id) {
-                    cc.addMediaItems(next.filter { it.id != t.id }.map { it.toItem() })
+                val next = withContext(Dispatchers.IO) {
+                    engine.upNext(videoId).firstOrNull { it.id != videoId }
+                }
+                val c = controller ?: return@launch
+                if (autoplayEnabled && c.currentMediaItem?.mediaId == videoId && next != null) {
+                    // Manual queue items stay ahead; exactly one suggested track follows them.
+                    c.addMediaItem(next.toItem())
                 }
             } catch (_: MeloraException) {
-                // The song still plays; the queue just stays short.
+                // Keep the current playback alive if autoplay lookup fails.
+            } finally {
+                if (generation == autoplayGeneration) {
+                    autoplayJob = null
+                    val c = controller
+                    val currentId = c?.currentMediaItem?.mediaId
+                    if (autoplayEnabled && currentId != null && currentId != videoId && c?.hasNextMediaItem() == false) {
+                        queueOneAutoplay(currentId)
+                    }
+                }
             }
         }
     }
 
+    private fun cancelAutoplayRequest() {
+        autoplayGeneration++
+        autoplayJob?.cancel()
+        autoplayJob = null
+    }
+
     fun playNext(t: TrackInfo) {
         val c = controller ?: return
-        if (c.mediaItemCount == 0) play(t) else c.addMediaItem(c.currentMediaItemIndex + 1, t.toItem())
+        if (c.mediaItemCount == 0) play(t) else {
+            val index = (c.currentMediaItemIndex + 1 + if (autoplayEnabled) priorityQueueIds.size else 0).coerceAtMost(c.mediaItemCount)
+            c.addMediaItem(index, t.toItem())
+            if (autoplayEnabled) priorityQueueIds.add(t.id)
+        }
     }
 
     fun enqueue(t: TrackInfo) {
         val c = controller ?: return
-        if (c.mediaItemCount == 0) play(t) else c.addMediaItem(t.toItem())
+        if (c.mediaItemCount == 0) {
+            play(t)
+        } else if (autoplayEnabled) {
+            val index = (c.currentMediaItemIndex + 1 + priorityQueueIds.size).coerceAtMost(c.mediaItemCount)
+            c.addMediaItem(index, t.toItem())
+            priorityQueueIds.add(t.id)
+        } else {
+            c.addMediaItem(t.toItem())
+        }
     }
 
     fun togglePlay() {
@@ -525,7 +723,14 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun removeFromQueue(index: Int) {
-        controller?.removeMediaItem(index)
+        val c = controller ?: return
+        if (index !in 0 until c.mediaItemCount) return
+        val removedId = c.getMediaItemAt(index).mediaId
+        c.removeMediaItem(index)
+        priorityQueueIds.remove(removedId)
+        if (autoplayEnabled && !c.hasNextMediaItem()) {
+            c.currentMediaItem?.mediaId?.let(::queueOneAutoplay)
+        }
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
@@ -550,6 +755,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        persistCurrentPlayback()
         controller?.removeListener(listener)
         controller?.release()
         controller = null

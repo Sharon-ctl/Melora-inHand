@@ -41,4 +41,9 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         vm.onHostResume()
     }
+
+    override fun onStop() {
+        vm.persistCurrentPlayback()
+        super.onStop()
+    }
 }

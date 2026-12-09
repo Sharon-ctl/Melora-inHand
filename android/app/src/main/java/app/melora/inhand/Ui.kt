@@ -29,6 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -36,9 +37,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Search
@@ -53,10 +54,14 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.VolumeDown
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.SpeakerGroup
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.DropdownMenu
@@ -76,6 +81,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,7 +89,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -103,7 +109,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.media3.common.Player
 import coil3.compose.AsyncImage
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import uniffi.melora_ffi.TrackInfo
 
 @Composable
@@ -171,6 +177,54 @@ private fun MainNavigation(selected: Int, onSelect: (Int) -> Unit) {
 @Composable
 private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
     val focus = LocalFocusManager.current
+    var selectedLanguage by rememberSaveable { mutableStateOf("All languages") }
+    var selectedGenre by rememberSaveable { mutableStateOf("All genres") }
+    var selectedArtist by rememberSaveable { mutableStateOf("All artists") }
+    var categoryDialog by rememberSaveable { mutableStateOf("") }
+    val artistChoices = remember(vm.recommendations, vm.likedTracks) {
+        (vm.likedTracks.map { it.artist } + vm.recommendations.map { it.artist } + listOf("Arijit Singh", "Taylor Swift", "The Weeknd", "Anirudh Ravichander"))
+            .filter { it.isNotBlank() }.distinct().take(12)
+    }
+    val categoryChoices = when (categoryDialog) {
+        "language" -> listOf("All languages", "English", "Hindi", "Tamil", "Telugu", "Malayalam", "Kannada", "Korean", "Spanish", "Japanese")
+        "genre" -> listOf("All genres", "Pop", "Hip-hop", "Indie", "Rock", "R&B", "Classical", "Bollywood", "Lo-fi", "Electronic")
+        "artist" -> listOf("All artists") + artistChoices
+        else -> emptyList()
+    }
+    if (categoryDialog.isNotEmpty()) AlertDialog(
+        onDismissRequest = { categoryDialog = "" },
+        title = { Text(when (categoryDialog) { "language" -> "Choose a language"; "genre" -> "Choose a genre"; else -> "Choose an artist" }) },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                items(categoryChoices) { choice ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
+                            val language = if (categoryDialog == "language") choice else selectedLanguage
+                            val genre = if (categoryDialog == "genre") choice else selectedGenre
+                            val artist = if (categoryDialog == "artist") choice else selectedArtist
+                            selectedLanguage = language
+                            selectedGenre = genre
+                            selectedArtist = artist
+                            categoryDialog = ""
+                            val queryParts = listOf(language, genre, artist)
+                                .filterNot { it.startsWith("All ") }
+                            vm.searchRecommendations(if (queryParts.isEmpty()) "popular songs" else "${queryParts.joinToString(" ")} songs")
+                        }.padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(choice, Modifier.weight(1f))
+                        val selected = when (categoryDialog) {
+                            "language" -> selectedLanguage == choice
+                            "genre" -> selectedGenre == choice
+                            else -> selectedArtist == choice
+                        }
+                        if (selected) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { categoryDialog = "" }) { Text("Done") } },
+    )
     Box(modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF21141F), Color(0xFF111117), Color(0xFF0E0E12)))))
         Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
@@ -212,6 +266,14 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
             } else {
                 LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
                     item {
+                        Text("Explore", Modifier.padding(top = 18.dp, bottom = 8.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected = selectedLanguage != "All languages", onClick = { categoryDialog = "language" }, label = { Text("Language · ${selectedLanguage.removePrefix("All languages").ifBlank { "All" }}") })
+                            FilterChip(selected = selectedArtist != "All artists", onClick = { categoryDialog = "artist" }, label = { Text("Artist · ${selectedArtist.removePrefix("All artists").ifBlank { "All" }}") })
+                            FilterChip(selected = selectedGenre != "All genres", onClick = { categoryDialog = "genre" }, label = { Text("Genre · ${selectedGenre.removePrefix("All genres").ifBlank { "All" }}") })
+                        }
+                    }
+                    item {
                         Spacer(Modifier.height(18.dp))
                         GlassCard(Modifier.fillMaxWidth(), onClick = { vm.refreshRecommendations() }) {
                             Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -224,6 +286,21 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
                                 }
                                 Box(Modifier.size(86.dp).clip(RoundedCornerShape(24.dp)).background(Brush.linearGradient(listOf(Color(0x66FF4D8D), Color(0x553E75FF)))), contentAlignment = Alignment.Center) {
                                     Icon(Icons.Filled.MusicNote, null, tint = Color.White, modifier = Modifier.size(42.dp))
+                                }
+                            }
+                        }
+                    }
+                    if (vm.similarTracks.isNotEmpty()) item {
+                        Column {
+                            Row(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("More like your favorites", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                    Text("Picked from songs you’ve liked", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 4.dp)) {
+                                items(vm.similarTracks, key = { "similar-${it.id}" }) { track ->
+                                    SimilarSongCard(track, onClick = { vm.play(track) })
                                 }
                             }
                         }
@@ -249,6 +326,16 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SimilarSongCard(track: TrackInfo, onClick: () -> Unit) {
+    Column(Modifier.width(132.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(4.dp)) {
+        Cover(track.artUrl, Modifier.size(124.dp), 16.dp)
+        Spacer(Modifier.height(7.dp))
+        Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+        Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -355,14 +442,21 @@ private fun LibraryScreen(
             }
         } else {
             if (tracks.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = { if (tracks.isNotEmpty()) vm.play(tracks.first()) }) {
+                TextButton(onClick = { vm.playCollection(tracks) }) {
                     Icon(painterResource(R.drawable.ic_melora_play_arrow), contentDescription = null, modifier = Modifier.size(18.dp)); Text("  Play all")
                 }
             }
             LazyColumn(contentPadding = PaddingValues(bottom = 20.dp)) {
                 if (tracks.isEmpty()) item { EmptyHint(if (route == "liked") "Songs you like will show up here" else "This playlist is empty", if (route == "liked") "Tap the heart on a song to save it" else "Add tracks from the Home tab") }
                 items(tracks, key = { it.id }) { track ->
-                    TrackRow(vm, track, onPlay = { vm.play(track) }, onPlayNext = { vm.playNext(track) }, onEnqueue = { vm.enqueue(track) }, onRemove = if (route == "playlist") ({ vm.removeFromPlaylist(playlistName, track) }) else null)
+                    TrackRow(
+                        vm,
+                        track,
+                        onPlay = { vm.playCollection(tracks, tracks.indexOf(track)) },
+                        onPlayNext = { vm.playNext(track) },
+                        onEnqueue = { vm.enqueue(track) },
+                        onRemove = if (route == "playlist") ({ vm.removeFromPlaylist(playlistName, track) }) else null,
+                    )
                 }
             }
         }
@@ -599,13 +693,15 @@ private fun MiniPlayer(vm: PlayerViewModel, onOpen: () -> Unit) {
     } else {
         0f
     }
-    val currentTrack = TrackInfo(
-        id = item.mediaId,
-        title = md.title?.toString().orEmpty(),
-        artist = md.artist?.toString().orEmpty(),
-        durationSecs = md.durationMs?.div(1000L)?.toUInt(),
-        artUrl = md.artworkUri?.toString().orEmpty(),
-    )
+    val currentTrack = remember(item) {
+        TrackInfo(
+            id = item.mediaId,
+            title = md.title?.toString().orEmpty(),
+            artist = md.artist?.toString().orEmpty(),
+            durationSecs = md.durationMs?.div(1000L)?.toUInt(),
+            artUrl = md.artworkUri?.toString().orEmpty(),
+        )
+    }
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
         color = Color.White.copy(alpha = 0.075f),
@@ -670,13 +766,15 @@ private fun MiniPlayer(vm: PlayerViewModel, onOpen: () -> Unit) {
 private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
     val item = vm.current ?: return
     val md = item.mediaMetadata
-    val currentTrack = TrackInfo(
-        id = item.mediaId,
-        title = md.title?.toString().orEmpty(),
-        artist = md.artist?.toString().orEmpty(),
-        durationSecs = md.durationMs?.div(1000L)?.toUInt(),
-        artUrl = md.artworkUri?.toString().orEmpty(),
-    )
+    val currentTrack = remember(item) {
+        TrackInfo(
+            id = item.mediaId,
+            title = md.title?.toString().orEmpty(),
+            artist = md.artist?.toString().orEmpty(),
+            durationSecs = md.durationMs?.div(1000L)?.toUInt(),
+            artUrl = md.artworkUri?.toString().orEmpty(),
+        )
+    }
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var scrub by remember { mutableStateOf<Float?>(null) }
 
@@ -688,7 +786,12 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
     val shownPosition = scrub?.let { (it * vm.durationMs).toLong() } ?: vm.positionMs
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
 
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    Surface(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+        shape = RoundedCornerShape(32.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+    ) {
         Column(Modifier.systemBarsPadding().padding(horizontal = 24.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) {
@@ -754,10 +857,53 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                     thumbColor = MaterialTheme.colorScheme.primary,
                     activeTrackColor = MaterialTheme.colorScheme.primary,
                 ),
+                thumb = {
+                    Box(
+                        Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                            .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                    )
+                },
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(formatClock(shownPosition), style = MaterialTheme.typography.labelMedium, color = dim)
                 Text(formatClock(vm.durationMs), style = MaterialTheme.typography.labelMedium, color = dim)
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = {
+                    vm.setVolume(if (vm.volume > 0f) 0f else 0.8f)
+                    vm.persistVolume()
+                }) {
+                    Icon(
+                        if (vm.volume > 0f) Icons.Filled.VolumeDown else Icons.Filled.VolumeUp,
+                        contentDescription = if (vm.volume > 0f) "Mute" else "Unmute",
+                        tint = dim,
+                    )
+                }
+                Slider(
+                    value = vm.volume,
+                    onValueChange = vm::setVolume,
+                    onValueChangeFinished = vm::persistVolume,
+                    modifier = Modifier.weight(1f),
+                    colors = SliderDefaults.colors(
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                    ),
+                    thumb = {
+                        Box(
+                            Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
+                        )
+                    },
+                )
+                IconButton(onClick = vm::openAudioOutputPicker) {
+                    Icon(Icons.Filled.SpeakerGroup, contentDescription = "Choose audio output", tint = dim)
+                }
             }
 
             Row(
@@ -823,17 +969,23 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
 @Composable
 private fun QueueList(vm: PlayerViewModel) {
     val state = rememberLazyListState()
-    val scope = rememberCoroutineScope()
     val edgeSize = with(LocalDensity.current) { 48.dp.toPx() }
     val scrollStep = with(LocalDensity.current) { 28.dp.toPx() }
     var draggedIndex by remember { mutableIntStateOf(-1) }
     var draggedOffset by remember { mutableFloatStateOf(0f) }
+    var autoScrollDirection by remember { mutableIntStateOf(0) }
     LaunchedEffect(vm.queueIndex) {
         if (draggedIndex < 0 && vm.queue.isNotEmpty()) state.animateScrollToItem(vm.queueIndex.coerceIn(0, vm.queue.lastIndex))
     }
+    LaunchedEffect(autoScrollDirection, draggedIndex) {
+        while (autoScrollDirection != 0 && draggedIndex >= 0) {
+            state.scrollBy(scrollStep * autoScrollDirection)
+            delay(16)
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         Text(
-            "Press and hold the grip to reorder",
+            "Press and hold a song to drag it",
             Modifier.padding(start = 4.dp, top = 4.dp, bottom = 8.dp),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -846,10 +998,54 @@ private fun QueueList(vm: PlayerViewModel) {
             val md = item.mediaMetadata
             val active = i == vm.queueIndex
             val dragKey = "${item.mediaId}#${vm.queue.take(i + 1).count { it.mediaId == item.mediaId }}"
+            val currentItemIndex by rememberUpdatedState(i)
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .animateItem()
                     .graphicsLayer { translationY = if (draggedIndex == i) draggedOffset else 0f }
+                    .pointerInput(dragKey) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                draggedIndex = currentItemIndex
+                                draggedOffset = 0f
+                            },
+                            onDragEnd = {
+                                draggedIndex = -1
+                                draggedOffset = 0f
+                                autoScrollDirection = 0
+                            },
+                            onDragCancel = {
+                                draggedIndex = -1
+                                draggedOffset = 0f
+                                autoScrollDirection = 0
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                if (draggedIndex < 0) return@detectDragGesturesAfterLongPress
+                                draggedOffset += dragAmount.y
+                                val dragged = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == draggedIndex }
+                                    ?: return@detectDragGesturesAfterLongPress
+                                val center = dragged.offset + dragged.size / 2f + draggedOffset
+                                val layout = state.layoutInfo
+                                val target = layout.visibleItemsInfo.firstOrNull {
+                                    it.index != draggedIndex && center >= it.offset + it.size / 2f && center <= it.offset + it.size
+                                } ?: layout.visibleItemsInfo.firstOrNull {
+                                    it.index != draggedIndex && center <= it.offset + it.size / 2f && center >= it.offset
+                                }
+                                if (target != null) {
+                                    vm.moveQueueItem(draggedIndex, target.index)
+                                    draggedIndex = target.index
+                                    draggedOffset = 0f
+                                }
+                                autoScrollDirection = when {
+                                    center > layout.viewportEndOffset - edgeSize -> 1
+                                    center < layout.viewportStartOffset + edgeSize -> -1
+                                    else -> 0
+                                }
+                            },
+                        )
+                    }
                     .clickable { vm.skipTo(i) }
                     .padding(vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -874,51 +1070,6 @@ private fun QueueList(vm: PlayerViewModel) {
                 IconButton(onClick = { vm.removeFromQueue(i) }) {
                     Icon(Icons.Filled.Close, contentDescription = "Remove from queue")
                 }
-                Icon(
-                    Icons.Filled.DragHandle,
-                    contentDescription = "Press and hold to reorder",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .pointerInput(dragKey) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = {
-                                    draggedIndex = i
-                                    draggedOffset = 0f
-                                },
-                                onDragEnd = {
-                                    draggedIndex = -1
-                                    draggedOffset = 0f
-                                },
-                                onDragCancel = {
-                                    draggedIndex = -1
-                                    draggedOffset = 0f
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    if (draggedIndex < 0) return@detectDragGesturesAfterLongPress
-                                    draggedOffset += dragAmount.y
-                                    val dragged = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == draggedIndex }
-                                        ?: return@detectDragGesturesAfterLongPress
-                                    val center = dragged.offset + dragged.size / 2f + draggedOffset
-                                    val layout = state.layoutInfo
-                                    val target = layout.visibleItemsInfo.firstOrNull {
-                                        it.index != draggedIndex && center >= it.offset && center <= it.offset + it.size
-                                    }
-                                    if (target != null) {
-                                        vm.moveQueueItem(draggedIndex, target.index)
-                                        draggedIndex = target.index
-                                        draggedOffset = 0f
-                                    }
-                                    if (center > layout.viewportEndOffset - edgeSize) {
-                                        scope.launch { state.scrollBy(scrollStep) }
-                                    } else if (center < layout.viewportStartOffset + edgeSize) {
-                                        scope.launch { state.scrollBy(-scrollStep) }
-                                    }
-                                },
-                            )
-                        },
-                )
             }
         }
         }
