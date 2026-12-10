@@ -148,6 +148,7 @@ import uniffi.melora_ffi.TrackInfo
 fun MeloraRoot(vm: PlayerViewModel) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var focusUpdateSettings by rememberSaveable { mutableStateOf(false) }
     var libraryRoute by rememberSaveable { mutableStateOf("library") }
     var selectedPlaylist by rememberSaveable { mutableStateOf("") }
     val snackbar = remember { SnackbarHostState() }
@@ -167,6 +168,7 @@ fun MeloraRoot(vm: PlayerViewModel) {
             vm.dismissMessage()
         }
     }
+    LaunchedEffect(Unit) { vm.checkForUpdates() }
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
@@ -195,7 +197,7 @@ fun MeloraRoot(vm: PlayerViewModel) {
                 pageStateHolder.SaveableStateProvider(page) {
                     when {
                         page == "home" -> HomeScreen(vm)
-                        page == "settings" -> SettingsScreen(vm)
+                        page == "settings" -> SettingsScreen(vm, focusUpdateSettings = focusUpdateSettings)
                         else -> {
                             val parts = page.split("|", limit = 3)
                             val route = parts.getOrElse(1) { "library" }
@@ -212,6 +214,37 @@ fun MeloraRoot(vm: PlayerViewModel) {
                                 onBack = { libraryRoute = "library" },
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = vm.availableUpdate != null && !vm.updateBannerDismissed && !expanded,
+            modifier = Modifier.align(Alignment.TopCenter).systemBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it },
+            exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { -it },
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                tonalElevation = 8.dp,
+                shadowElevation = 8.dp,
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Updates are available, click here to update",
+                        modifier = Modifier.weight(1f).clickable { focusUpdateSettings = true; tab = 2 },
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    IconButton(onClick = vm::dismissUpdateBanner) {
+                        Icon(Icons.Filled.Close, contentDescription = "Dismiss update notice", tint = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                 }
             }
@@ -606,7 +639,11 @@ private fun LibraryScreen(
 }
 
 @Composable
-private fun SettingsScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
+private fun SettingsScreen(vm: PlayerViewModel, modifier: Modifier = Modifier, focusUpdateSettings: Boolean = false) {
+    val settingsListState = rememberLazyListState()
+    LaunchedEffect(focusUpdateSettings) {
+        if (focusUpdateSettings) settingsListState.animateScrollToItem(4)
+    }
     var pendingLibraryImport by remember { mutableStateOf<android.net.Uri?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri?.let(vm::exportLibrary)
@@ -625,6 +662,7 @@ private fun SettingsScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
     }
     LazyColumn(
         modifier.fillMaxSize().padding(horizontal = 20.dp),
+        state = settingsListState,
         contentPadding = PaddingValues(top = 18.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {

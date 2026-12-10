@@ -106,6 +106,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var availableUpdate by mutableStateOf<AppUpdate?>(null)
         private set
+    var updateBannerDismissed by mutableStateOf(false)
+        private set
     var updateMessage by mutableStateOf("Check GitHub for the latest version.")
         private set
     var downloadingUpdate by mutableStateOf(false)
@@ -462,6 +464,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             checkingUpdates = true
             updateMessage = "Checking for updates…"
             availableUpdate = null
+            updateBannerDismissed = false
             try {
                 val update = withContext(Dispatchers.IO) {
                     val connection = URL("https://api.github.com/repos/Sharon-ctl/Melora-inHand/releases/latest")
@@ -497,6 +500,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 availableUpdate = update
+                updateBannerDismissed = update?.let { dismissedUpdateTag() == it.tag } ?: false
                 updateMessage = if (update == null) "You’re up to date (version ${BuildConfig.VERSION_NAME})." else "Version ${update.versionName} is ready to install."
             } catch (e: Exception) {
                 updateMessage = "Couldn’t check for updates. Check your connection and try again."
@@ -505,6 +509,18 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    fun dismissUpdateBanner() {
+        val update = availableUpdate ?: return
+        updateBannerDismissed = true
+        getApplication<Application>()
+            .getSharedPreferences("melora_settings", Context.MODE_PRIVATE)
+            .edit().putString("dismissed_update_tag", update.tag).apply()
+    }
+
+    private fun dismissedUpdateTag(): String? = getApplication<Application>()
+        .getSharedPreferences("melora_settings", Context.MODE_PRIVATE)
+        .getString("dismissed_update_tag", null)
 
     fun downloadAndInstallUpdate() {
         val update = availableUpdate ?: return
