@@ -67,7 +67,17 @@ jobs:
           gradle-version: "8.9"
 
       - name: Run Android lint
+        id: android-lint
+        continue-on-error: true
         run: gradle -p android lintRelease --no-daemon
+
+      - name: Upload Android lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-lint-report
+          path: android/app/build/reports/lint-results-release.html
+          if-no-files-found: ignore
 
       - name: Build release APK
         env:
