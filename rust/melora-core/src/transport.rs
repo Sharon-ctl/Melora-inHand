@@ -14,7 +14,9 @@ impl UreqTransport {
     pub fn new() -> Self {
         Self {
             agent: ureq::AgentBuilder::new()
-                .timeout(Duration::from_secs(20))
+                // Keep failed stream profile attempts from blocking playback
+                // for too long before the client can try its fallback.
+                .timeout(Duration::from_secs(15))
                 .build(),
         }
     }

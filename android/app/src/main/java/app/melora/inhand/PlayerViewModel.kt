@@ -422,9 +422,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             searching = false
             return
         }
+        searching = true
         searchJob = viewModelScope.launch {
-            delay(350) // debounce
-            searching = true
+            delay(250) // debounce short enough to keep typing responsive
             try {
                 results = withContext(Dispatchers.IO) { engine.search(q) }
                 message = if (results.isEmpty()) "No songs found" else null
