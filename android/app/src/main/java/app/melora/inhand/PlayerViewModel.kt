@@ -657,7 +657,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 .minByOrNull { record ->
                     val duration = record.optDouble("duration", -1.0)
-                    if (duration >= 0 && track.durationSecs != null) kotlin.math.abs(duration - track.durationSecs.toDouble()) else 0.0
+                    val trackDurationSecs = track.durationSecs?.toDouble()
+                    if (duration >= 0 && trackDurationSecs != null) kotlin.math.abs(duration - trackDurationSecs) else 0.0
                 }
         } finally {
             connection.disconnect()
