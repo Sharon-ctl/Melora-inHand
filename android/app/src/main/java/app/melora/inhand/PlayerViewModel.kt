@@ -63,6 +63,15 @@ data class PlaybackDiagnostic(
 
 data class AudioOutputDevice(val id: Int, val name: String)
 
+data class LyricLine(val positionMs: Long?, val text: String)
+
+data class TrackLyrics(
+    val trackId: String,
+    val lines: List<LyricLine>,
+    val isSynced: Boolean,
+    val isInstrumental: Boolean = false,
+)
+
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val engine = (app as MeloraApp).engine
 
@@ -101,6 +110,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var selectedAudioOutputId by mutableStateOf<Int?>(null)
         private set
+    var lyrics by mutableStateOf<TrackLyrics?>(null)
+        private set
+    var lyricsLoading by mutableStateOf(false)
+        private set
+    var lyricsMessage by mutableStateOf("")
+        private set
     var accentColorIndex by mutableIntStateOf(0)
         private set
     val accentColor get() = MeloraAccentOptions[accentColorIndex].color
@@ -122,6 +137,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var updateDownloadJob: Job? = null
     private var updateDownloadId = -1L
     private var sleepTimerJob: Job? = null
+    private var lyricsJob: Job? = null
+    private var lyricsLoadingTrackId: String? = null
+    private val lyricsCache = mutableMapOf<String, TrackLyrics?>()
 
     // Playback (mirrors the MediaController)
     var current by mutableStateOf<MediaItem?>(null)
@@ -566,6 +584,135 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         .getSharedPreferences("melora_settings", Context.MODE_PRIVATE)
         .getString("dismissed_update_tag", null)
 
+    fun loadLyrics(track: TrackInfo) {
+        if (lyricsLoadingTrackId == track.id) return
+        lyricsJob?.cancel()
+        lyricsLoading = false
+        lyricsLoadingTrackId = null
+        lyrics = null
+        lyricsMessage = ""
+        if (lyricsCache.containsKey(track.id)) {
+            lyrics = lyricsCache[track.id]
+            if (lyrics == null) lyricsMessage = "Lyrics aren’t available for this song."
+            return
+        }
+        lyricsLoadingTrackId = track.id
+        lyricsLoading = true
+        lyricsJob = viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { fetchLyrics(track) }
+                lyricsCache[track.id] = result
+                lyrics = result
+                lyricsMessage = when {
+                    result == null -> "Lyrics aren’t available for this song."
+                    result.isInstrumental -> "Instrumental track"
+                    else -> ""
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                lyricsMessage = "Lyrics couldn’t be loaded. Check your connection and try again."
+            } finally {
+                if (isActive && lyricsLoadingTrackId == track.id) {
+                    lyricsLoadingTrackId = null
+                    lyricsLoading = false
+                }
+            }
+        }
+    }
+
+    private fun fetchLyrics(track: TrackInfo): TrackLyrics? {
+        val exactUrl = buildString {
+            append("https://lrclib.net/api/get?track_name=${Uri.encode(track.title)}")
+            append("&artist_name=${Uri.encode(track.artist)}")
+            track.durationSecs?.let { append("&duration=$it") }
+        }
+        val exact = requestLyrics(exactUrl)
+        val result = exact ?: searchLyrics(track)
+        return result?.let { parseLyricsResult(track, it) }
+    }
+
+    private fun searchLyrics(track: TrackInfo): JSONObject? {
+        val url = "https://lrclib.net/api/search?track_name=${Uri.encode(track.title)}&artist_name=${Uri.encode(track.artist)}"
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 8_000
+            readTimeout = 8_000
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", LYRICS_USER_AGENT)
+        }
+        try {
+            if (connection.responseCode !in 200..299) return null
+            val matches = JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
+            val title = normalizeLyricsText(track.title)
+            val artist = normalizeLyricsText(track.artist)
+            return (0 until matches.length()).mapNotNull { matches.optJSONObject(it) }
+                .filter { record ->
+                    val candidateTitle = normalizeLyricsText(record.optString("trackName"))
+                    val candidateArtist = normalizeLyricsText(record.optString("artistName"))
+                    candidateTitle == title && (
+                        artist.isBlank() ||
+                            (candidateArtist.isNotBlank() &&
+                                (candidateArtist.contains(artist) || artist.contains(candidateArtist)))
+                        )
+                }
+                .minByOrNull { record ->
+                    val duration = record.optDouble("duration", -1.0)
+                    if (duration >= 0 && track.durationSecs != null) kotlin.math.abs(duration - track.durationSecs.toDouble()) else 0.0
+                }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun requestLyrics(url: String): JSONObject? {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 8_000
+            readTimeout = 8_000
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", LYRICS_USER_AGENT)
+        }
+        try {
+            val status = connection.responseCode
+            if (status == HttpURLConnection.HTTP_NOT_FOUND) return null
+            if (status !in 200..299) throw java.io.IOException("LRCLIB returned HTTP $status")
+            return JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun parseLyricsResult(track: TrackInfo, record: JSONObject): TrackLyrics? {
+        if (record.optBoolean("instrumental")) return TrackLyrics(track.id, emptyList(), false, isInstrumental = true)
+        val syncedText = record.optString("syncedLyrics").takeIf(String::isNotBlank)
+        val plainText = record.optString("plainLyrics").takeIf(String::isNotBlank)
+        val synced = syncedText != null
+        val source = syncedText ?: plainText ?: return null
+        val timestamp = Regex("\\[(\\d{1,2}):(\\d{2})(?:[.:](\\d{1,3}))?]")
+        val lines = source.lineSequence().flatMap { line ->
+            val matches = timestamp.findAll(line).toList()
+            if (matches.isEmpty()) {
+                val text = line.trim()
+                if (text.isBlank() || text.startsWith("[")) emptySequence()
+                else sequenceOf(LyricLine(null, text))
+            } else {
+                val text = line.substring(matches.last().range.last + 1).trim()
+                if (text.isBlank()) emptySequence()
+                else matches.asSequence().map { match ->
+                    val minutes = match.groupValues[1].toLong()
+                    val seconds = match.groupValues[2].toLong()
+                    val fraction = match.groupValues[3].takeIf(String::isNotBlank)
+                        ?.padEnd(3, '0')?.take(3)?.toLong() ?: 0L
+                    LyricLine((minutes * 60L + seconds) * 1_000L + fraction, text)
+                }
+            }
+        }.toList().let { parsed ->
+            if (synced) parsed.sortedBy { it.positionMs } else parsed
+        }
+        return TrackLyrics(track.id, lines, synced)
+    }
+
+    private fun normalizeLyricsText(value: String): String = value.lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
+
     fun downloadAndInstallUpdate() {
         val update = availableUpdate ?: return
         val context = getApplication<Application>()
@@ -771,6 +918,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val MAX_UPDATE_APK_BYTES = 150L * 1024L * 1024L
         const val MAX_LIBRARY_IMPORT_CHARS = 8 * 1024 * 1024
+        const val LYRICS_USER_AGENT = "Melora-inHand Android music player"
     }
 
     private data class StagedInstall(val installer: PackageInstaller, val sessionId: Int)
@@ -1067,6 +1215,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         libraryStorageError = result.exceptionOrNull()?.let { "Library could not be saved: ${it.message ?: "storage error"}" }
+        if (result.isSuccess) {
+            val context = getApplication<Application>()
+            context.sendBroadcast(Intent(PlaybackService.ACTION_LIBRARY_CHANGED).setPackage(context.packageName))
+        }
     }
 
     private fun dataFile() = AtomicFile(File(getApplication<Application>().filesDir, "melora_data.json"))

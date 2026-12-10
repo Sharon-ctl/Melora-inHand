@@ -23,5 +23,10 @@ Run these checks on physical devices before calling a release production ready. 
 
 - [ ] Verify notification permission and media controls on Android 13 and newer.
 - [ ] Verify background playback and audio focus when another app starts audio.
+- [ ] Connect with Android Auto and browse Recent songs, Liked songs, and Playlists.
+- [ ] Start a song and a playlist from Android Auto; verify next, previous, and resume controls.
+- [ ] Open synced lyrics, confirm the active line follows playback, and check the plain-lyrics fallback.
+- [ ] Open lyrics for a track with no match and verify the empty state does not interrupt playback.
+- [ ] Check screen transitions, lyrics panel changes, list updates, and mini-player motion on a lower-end device.
 - [ ] Install a signed update over the previous stable build and verify app data remains intact.
 - [ ] Check TalkBack labels, large font scaling, and portrait/landscape layouts.

@@ -57,6 +57,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
@@ -106,6 +107,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -132,6 +134,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -144,6 +147,17 @@ import androidx.media3.common.Player
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import uniffi.melora_ffi.TrackInfo
+
+private object MeloraMotion {
+    const val FAST_MS = 120
+    const val STANDARD_MS = 180
+    const val PAGE_MS = 220
+    const val PANEL_MS = 240
+    val PRESS_SCALE = spring<Float>(
+        stiffness = Spring.StiffnessMediumLow,
+        dampingRatio = Spring.DampingRatioNoBouncy,
+    )
+}
 
 @Composable
 fun MeloraRoot(vm: PlayerViewModel) {
@@ -190,8 +204,8 @@ fun MeloraRoot(vm: PlayerViewModel) {
                 targetState = destination,
                 modifier = Modifier.padding(pad),
                 transitionSpec = {
-                    (fadeIn(tween(210)) + slideInHorizontally(tween(210)) { it / 18 }) togetherWith
-                        (fadeOut(tween(150)) + slideOutHorizontally(tween(150)) { -it / 18 })
+                    (fadeIn(tween(MeloraMotion.PAGE_MS)) + slideInHorizontally(tween(MeloraMotion.PAGE_MS)) { it / 18 }) togetherWith
+                        (fadeOut(tween(MeloraMotion.STANDARD_MS)) + slideOutHorizontally(tween(MeloraMotion.STANDARD_MS)) { -it / 18 })
                 },
                 label = "main_page_transition",
             ) { page ->
@@ -223,8 +237,8 @@ fun MeloraRoot(vm: PlayerViewModel) {
         AnimatedVisibility(
             visible = vm.availableUpdate != null && !vm.updateBannerDismissed && !expanded,
             modifier = Modifier.align(Alignment.TopCenter).systemBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
-            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it },
-            exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { -it },
+            enter = fadeIn(tween(MeloraMotion.STANDARD_MS)) + slideInVertically(tween(MeloraMotion.PAGE_MS)) { -it },
+            exit = fadeOut(tween(MeloraMotion.FAST_MS)) + slideOutVertically(tween(MeloraMotion.STANDARD_MS)) { -it },
         ) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -253,8 +267,8 @@ fun MeloraRoot(vm: PlayerViewModel) {
 
         AnimatedVisibility(
             visible = expanded && vm.current != null,
-            enter = fadeIn(tween(180)) + slideInVertically(tween(240)) { it / 3 },
-            exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 3 },
+            enter = fadeIn(tween(MeloraMotion.STANDARD_MS)) + slideInVertically(tween(MeloraMotion.PANEL_MS)) { it / 3 },
+            exit = fadeOut(tween(MeloraMotion.FAST_MS)) + slideOutVertically(tween(MeloraMotion.STANDARD_MS)) { it / 3 },
         ) {
             NowPlaying(vm) { expanded = false }
         }
@@ -442,7 +456,7 @@ private fun SimilarSongCard(track: TrackInfo, modifier: Modifier = Modifier, onC
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         if (pressed) 0.96f else 1f,
-        spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+        MeloraMotion.PRESS_SCALE,
         label = "similar_card_press",
     )
     Column(
@@ -464,7 +478,7 @@ private fun GlassCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = nu
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         if (pressed && onClick != null) 0.985f else 1f,
-        spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+        MeloraMotion.PRESS_SCALE,
         label = "glass_card_press",
     )
     val cardAction = onClick
@@ -859,7 +873,7 @@ private fun TrackRow(
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         if (pressed) 0.985f else 1f,
-        spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+        MeloraMotion.PRESS_SCALE,
         label = "track_row_press",
     )
     Row(
@@ -941,8 +955,8 @@ private fun AnimatedHeart(liked: Boolean, modifier: Modifier = Modifier) {
     AnimatedContent(
         targetState = liked,
         transitionSpec = {
-            (scaleIn(tween(150)) + fadeIn(tween(120))) togetherWith
-                (scaleOut(tween(100)) + fadeOut(tween(90)))
+            (scaleIn(tween(MeloraMotion.STANDARD_MS)) + fadeIn(tween(MeloraMotion.FAST_MS))) togetherWith
+                (scaleOut(tween(MeloraMotion.FAST_MS)) + fadeOut(tween(MeloraMotion.FAST_MS)))
         },
         label = "like_toggle",
     ) { selected ->
@@ -991,7 +1005,7 @@ private fun MiniPlayer(vm: PlayerViewModel, onOpen: () -> Unit) {
     val openPressed by openInteraction.collectIsPressedAsState()
     val openScale by animateFloatAsState(
         if (openPressed) 0.985f else 1f,
-        spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+        MeloraMotion.PRESS_SCALE,
         label = "mini_player_press",
     )
     Surface(
@@ -1065,8 +1079,12 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
         )
     }
     var showQueue by rememberSaveable { mutableStateOf(false) }
+    var showLyrics by rememberSaveable { mutableStateOf(false) }
     var showAudioOutputs by rememberSaveable { mutableStateOf(false) }
     var showSleepTimer by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(item.mediaId, showLyrics) {
+        if (showLyrics) vm.loadLyrics(currentTrack)
+    }
 
     if (showAudioOutputs) AlertDialog(
         onDismissRequest = { showAudioOutputs = false },
@@ -1142,11 +1160,18 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                     Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Close")
                 }
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = { showQueue = !showQueue }) {
+                IconButton(onClick = { showQueue = !showQueue; showLyrics = false }) {
                     Icon(
                         Icons.AutoMirrored.Filled.QueueMusic,
                         contentDescription = "Queue",
                         tint = if (showQueue) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                IconButton(onClick = { showLyrics = !showLyrics; showQueue = false }) {
+                    Icon(
+                        Icons.Filled.ClosedCaption,
+                        contentDescription = "Lyrics",
+                        tint = if (showLyrics) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     )
                 }
                 IconButton(onClick = { showSleepTimer = true }) {
@@ -1159,16 +1184,24 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                 contentAlignment = Alignment.Center,
             ) {
                 val side = minOf(maxWidth, maxHeight)
+                val panel = when {
+                    showLyrics -> "lyrics"
+                    showQueue -> "queue"
+                    else -> "cover"
+                }
                 AnimatedContent(
-                    targetState = showQueue,
+                    targetState = panel,
                     transitionSpec = {
-                        (fadeIn(tween(160)) + scaleIn(tween(180), initialScale = 0.97f)) togetherWith
-                            (fadeOut(tween(110)) + scaleOut(tween(130), targetScale = 0.98f))
+                        (fadeIn(tween(MeloraMotion.STANDARD_MS)) + scaleIn(tween(MeloraMotion.STANDARD_MS), initialScale = 0.97f)) togetherWith
+                            (fadeOut(tween(MeloraMotion.FAST_MS)) + scaleOut(tween(MeloraMotion.STANDARD_MS), targetScale = 0.98f))
                     },
                     label = "player_art_queue",
-                ) { queueVisible ->
-                    if (queueVisible) QueueList(vm)
-                    else Cover(md.artworkUri, Modifier.size(side), 20.dp)
+                ) { visiblePanel ->
+                    when (visiblePanel) {
+                        "queue" -> QueueList(vm)
+                        "lyrics" -> LyricsPanel(vm, currentTrack.id)
+                        else -> Cover(md.artworkUri, Modifier.size(side), 20.dp)
+                    }
                 }
             }
 
@@ -1293,6 +1326,86 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+private fun LyricsPanel(vm: PlayerViewModel, trackId: String) {
+    val trackLyrics = vm.lyrics?.takeIf { it.trackId == trackId }
+    val lines = trackLyrics?.lines.orEmpty()
+    val listState = rememberLazyListState()
+    val activeIndex by remember(trackLyrics) {
+        derivedStateOf {
+            if (trackLyrics?.isSynced != true) -1
+            else lines.indexOfLast { it.positionMs != null && it.positionMs <= vm.positionMs }
+        }
+    }
+    LaunchedEffect(trackId, activeIndex) {
+        if (activeIndex >= 0) listState.animateScrollToItem(activeIndex, scrollOffset = -120)
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        shape = RoundedCornerShape(24.dp),
+        color = Color.White.copy(alpha = 0.045f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+    ) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp)) {
+            when {
+                vm.lyricsLoading -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                }
+                trackLyrics?.isInstrumental == true -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text("Instrumental track", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                lines.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text(
+                        vm.lyricsMessage.ifBlank { "Open Lyrics to find this song’s words." },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                else -> LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    state = listState,
+                    contentPadding = PaddingValues(vertical = 100.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    itemsIndexed(lines, key = { index, _ -> "$trackId-lyric-$index" }) { index, line ->
+                        LyricLineText(
+                            line.text,
+                            active = index == activeIndex,
+                            modifier = Modifier.fillMaxWidth().animateItem(),
+                        )
+                    }
+                }
+            }
+            Text(
+                "Lyrics provided by LRCLIB",
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LyricLineText(text: String, active: Boolean, modifier: Modifier = Modifier) {
+    val color by androidx.compose.animation.animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(MeloraMotion.STANDARD_MS),
+        label = "active_lyric_color",
+    )
+    Text(
+        text,
+        modifier = modifier,
+        color = color,
+        style = if (active) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
+        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+        textAlign = TextAlign.Center,
+    )
 }
 
 @Composable
