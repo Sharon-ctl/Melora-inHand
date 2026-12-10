@@ -71,27 +71,6 @@ jobs:
         continue-on-error: true
         run: gradle -p android lintRelease --no-daemon
 
-      - name: Annotate Android lint findings
-        if: always()
-        run: |
-          python3 - <<'PY'
-          import os
-          import xml.etree.ElementTree as ET
-          report = "android/app/build/reports/lint-results-release.xml"
-          if not os.path.exists(report):
-              print("Android lint XML report was not generated.")
-              raise SystemExit(0)
-          root = ET.parse(report).getroot()
-          for issue in root.findall("issue"):
-              severity = issue.get("severity", "Warning")
-              level = "error" if severity.lower() in ("error", "fatal") else "warning"
-              location = issue.find("location")
-              path = location.get("file", ".github") if location is not None else ".github"
-              line = location.get("line", "1") if location is not None else "1"
-              message = " ".join((issue.get("id", "Lint"), issue.get("message", "")).split())
-              print(f"::{level} file={path},line={line}::{message}")
-          PY
-
       - name: Upload Android lint report
         if: always()
         uses: actions/upload-artifact@v4
