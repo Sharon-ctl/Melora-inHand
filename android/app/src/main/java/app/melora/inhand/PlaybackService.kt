@@ -3,6 +3,7 @@ package app.melora.inhand
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -131,10 +132,19 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
+    @OptIn(UnstableApi::class)
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_SET_SLEEP_TIMER -> scheduleSleepTimer(intent.getLongExtra(EXTRA_SLEEP_TIMER_DEADLINE, 0L))
             ACTION_CANCEL_SLEEP_TIMER -> cancelSleepTimer()
+            ACTION_SELECT_AUDIO_OUTPUT -> {
+                val deviceId = intent.getIntExtra(EXTRA_AUDIO_DEVICE_ID, -1)
+                val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                val device = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                    .firstOrNull { it.id == deviceId }
+                val player = session?.player as? ExoPlayer
+                if (device != null) player?.setPreferredAudioDevice(device)
+            }
         }
         return super.onStartCommand(intent, flags, startId)
     }
@@ -239,6 +249,8 @@ class PlaybackService : MediaSessionService() {
         const val SCHEME = "melora"
         const val ACTION_SET_SLEEP_TIMER = "app.melora.inhand.action.SET_SLEEP_TIMER"
         const val ACTION_CANCEL_SLEEP_TIMER = "app.melora.inhand.action.CANCEL_SLEEP_TIMER"
+        const val ACTION_SELECT_AUDIO_OUTPUT = "app.melora.inhand.action.SELECT_AUDIO_OUTPUT"
         const val EXTRA_SLEEP_TIMER_DEADLINE = "sleep_timer_deadline"
+        const val EXTRA_AUDIO_DEVICE_ID = "audio_device_id"
     }
 }

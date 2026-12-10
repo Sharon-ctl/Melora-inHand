@@ -88,6 +88,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
@@ -1072,12 +1073,34 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
         title = { Text("Available audio devices (${vm.audioOutputs.size})") },
         text = {
             if (vm.audioOutputs.isEmpty()) Text("No audio output devices are available.")
-            else Column { vm.audioOutputs.forEach { Text(it, Modifier.padding(vertical = 5.dp)) } }
+            else Column {
+                Text("Choose where Melora should play.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                vm.audioOutputs.forEach { device ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { vm.selectAudioOutput(device.id) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = vm.selectedAudioOutputId == device.id,
+                            onClick = { vm.selectAudioOutput(device.id) },
+                        )
+                        Text(device.name, Modifier.padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
         },
         confirmButton = {
             Row {
                 TextButton(onClick = { showAudioOutputs = false }) { Text("Close") }
-                TextButton(onClick = { showAudioOutputs = false; vm.openSystemAudioOutputPicker() }) { Text("Change output") }
+                TextButton(
+                    onClick = { vm.applySelectedAudioOutput(); showAudioOutputs = false },
+                    enabled = vm.selectedAudioOutputId != null,
+                ) { Text("Change output") }
             }
         },
     )

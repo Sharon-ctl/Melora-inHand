@@ -61,6 +61,8 @@ data class PlaybackDiagnostic(
     val detail: String,
 )
 
+data class AudioOutputDevice(val id: Int, val name: String)
+
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val engine = (app as MeloraApp).engine
 
@@ -95,7 +97,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var sleepTimerRemainingMs by mutableLongStateOf(0L)
         private set
-    var audioOutputs by mutableStateOf<List<String>>(emptyList())
+    var audioOutputs by mutableStateOf<List<AudioOutputDevice>>(emptyList())
+        private set
+    var selectedAudioOutputId by mutableStateOf<Int?>(null)
         private set
     var accentColorIndex by mutableIntStateOf(0)
         private set
@@ -344,10 +348,47 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openAudioOutputPicker() {
+        selectedAudioOutputId = null
+        refreshAudioOutputs()
+    }
+
+    private fun refreshAudioOutputs() {
         val audioManager = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as AudioManager
         audioOutputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            .map { device -> device.productName?.toString()?.takeIf(String::isNotBlank) ?: outputTypeName(device.type) }
-            .distinct()
+            .map { device ->
+                AudioOutputDevice(
+                    id = device.id,
+                    name = device.productName?.toString()?.takeIf(String::isNotBlank) ?: outputTypeName(device.type),
+                )
+            }
+            .distinctBy(AudioOutputDevice::id)
+    }
+
+    fun selectAudioOutput(deviceId: Int) {
+        if (audioOutputs.any { it.id == deviceId }) selectedAudioOutputId = deviceId
+    }
+
+    fun applySelectedAudioOutput() {
+        val selectedId = selectedAudioOutputId ?: return
+        refreshAudioOutputs()
+        val device = audioOutputs.firstOrNull { it.id == selectedId }
+        if (device == null) {
+            selectedAudioOutputId = null
+            message = "That audio device is no longer available. Choose another device."
+            return
+        }
+        val context = getApplication<Application>()
+        runCatching {
+            context.startService(
+                Intent(context, PlaybackService::class.java)
+                    .setAction(PlaybackService.ACTION_SELECT_AUDIO_OUTPUT)
+                    .putExtra(PlaybackService.EXTRA_AUDIO_DEVICE_ID, device.id),
+            )
+        }.onSuccess {
+            message = "Changing audio output to ${device.name}"
+        }.onFailure {
+            message = "Could not change the audio output. Try again."
+        }
     }
 
     fun openSystemAudioOutputPicker() {

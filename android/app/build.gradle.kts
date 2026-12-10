@@ -12,8 +12,8 @@ android {
         applicationId = "app.melora.inhand"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1001001
-        versionName = "0.1.1"
+        versionCode = 1001002
+        versionName = "0.1.2"
 
         // The Rust library is built by scripts/build-core.sh into src/main/jniLibs.
         ndk {
