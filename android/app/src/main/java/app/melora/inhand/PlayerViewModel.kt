@@ -361,7 +361,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     name = device.productName?.toString()?.takeIf(String::isNotBlank) ?: outputTypeName(device.type),
                 )
             }
-            .distinctBy(AudioOutputDevice::id)
+            // Android can report multiple output ports for the same named
+            // physical route. Keep one selectable entry for each device name.
+            .distinctBy { it.name.trim().lowercase() }
     }
 
     fun selectAudioOutput(deviceId: Int) {
