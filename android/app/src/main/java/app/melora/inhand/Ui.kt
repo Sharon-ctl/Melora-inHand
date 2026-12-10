@@ -1375,35 +1375,36 @@ private fun LyricsPanel(vm: PlayerViewModel, trackId: String) {
                         LyricLineText(
                             line.text,
                             active = index == activeIndex,
-                            modifier = Modifier.fillMaxWidth().animateItem(),
+                            onClick = line.positionMs?.let { position -> ({ vm.seekTo(position) }) },
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
             }
-            Text(
-                "Lyrics provided by LRCLIB",
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
         }
     }
 }
 
 @Composable
-private fun LyricLineText(text: String, active: Boolean, modifier: Modifier = Modifier) {
+private fun LyricLineText(text: String, active: Boolean, onClick: (() -> Unit)?, modifier: Modifier = Modifier) {
     val color by androidx.compose.animation.animateColorAsState(
         targetValue = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         animationSpec = tween(MeloraMotion.STANDARD_MS),
         label = "active_lyric_color",
     )
+    val scale by animateFloatAsState(
+        targetValue = if (active) 1.025f else 1f,
+        animationSpec = MeloraMotion.PRESS_SCALE,
+        label = "active_lyric_scale",
+    )
     Text(
         text,
-        modifier = modifier,
+        modifier = modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clickable(enabled = onClick != null) { onClick?.invoke() },
         color = color,
-        style = if (active) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
-        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+        style = MaterialTheme.typography.bodyLarge,
+        fontWeight = FontWeight.Medium,
         textAlign = TextAlign.Center,
     )
 }

@@ -23,6 +23,8 @@ Run these checks on physical devices before calling a release production ready. 
 
 - [ ] Verify notification permission and media controls on Android 13 and newer.
 - [ ] Verify background playback and audio focus when another app starts audio.
+- [ ] Switch playback between built-in output and each connected Bluetooth media device while music is playing.
+- [ ] Confirm devices exposing multiple Bluetooth profiles appear once and audio remains audible after route changes.
 - [ ] Connect with Android Auto and browse Recent songs, Liked songs, and Playlists.
 - [ ] Start a song and a playlist from Android Auto; verify next, previous, and resume controls.
 - [ ] Open synced lyrics, confirm the active line follows playback, and check the plain-lyrics fallback.

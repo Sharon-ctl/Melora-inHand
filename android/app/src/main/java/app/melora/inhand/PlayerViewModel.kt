@@ -373,15 +373,39 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private fun refreshAudioOutputs() {
         val audioManager = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as AudioManager
         audioOutputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            // SCO is for call audio. Sending media to it can accept a preferred
+            // route but produce silence; use A2DP/LE Audio for Bluetooth music.
+            .filter { it.type != AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+            .sortedBy(::audioOutputPriority)
+            .distinctBy(::audioOutputIdentity)
             .map { device ->
                 AudioOutputDevice(
                     id = device.id,
                     name = device.productName?.toString()?.takeIf(String::isNotBlank) ?: outputTypeName(device.type),
                 )
             }
-            // Android can report multiple output ports for the same named
-            // physical route. Keep one selectable entry for each device name.
-            .distinctBy { it.name.trim().lowercase() }
+    }
+
+    private fun audioOutputPriority(device: AudioDeviceInfo): Int = when (device.type) {
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> 0
+        AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER -> 1
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET -> 2
+        AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE -> 3
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> 4
+        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> 5
+        else -> 6
+    }
+
+    private fun audioOutputIdentity(device: AudioDeviceInfo): String {
+        val address = device.address.trim().lowercase()
+        val name = device.productName?.toString().orEmpty().trim().lowercase()
+        val isBluetooth = device.type in setOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER,
+        )
+        return if (isBluetooth) "bluetooth:${address.ifBlank { name }}"
+        else "${device.type}:${address.ifBlank { name }}"
     }
 
     fun selectAudioOutput(deviceId: Int) {
