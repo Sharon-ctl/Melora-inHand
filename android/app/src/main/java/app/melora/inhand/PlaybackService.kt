@@ -156,7 +156,6 @@ class PlaybackService : MediaSessionService() {
         override fun onPlaybackResumption(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
-            isForPlayback: Boolean,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             val prefs = this@PlaybackService.getSharedPreferences("melora_playback", Context.MODE_PRIVATE)
             val id = prefs.getString("id", null)?.takeIf(String::isNotBlank)
