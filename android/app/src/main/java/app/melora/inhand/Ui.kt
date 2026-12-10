@@ -1,6 +1,8 @@
 package app.melora.inhand
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -69,6 +71,8 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -123,6 +127,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -202,6 +207,8 @@ fun MeloraRoot(vm: PlayerViewModel) {
                                 playlist,
                                 onOpenLiked = { libraryRoute = "liked" },
                                 onOpenPlaylist = { selectedPlaylist = it; libraryRoute = "playlist" },
+                                onOpenLocal = { libraryRoute = "local" },
+                                onAddLocalFiles = vm::addLocalFiles,
                                 onBack = { libraryRoute = "library" },
                             )
                         }
@@ -458,11 +465,22 @@ private fun LibraryScreen(
     playlistName: String,
     onOpenLiked: () -> Unit,
     onOpenPlaylist: (String) -> Unit,
+    onOpenLocal: () -> Unit,
+    onAddLocalFiles: (List<android.net.Uri>) -> Unit,
     onBack: () -> Unit,
 ) {
     var showCreate by rememberSaveable { mutableStateOf(false) }
     var playlistToDelete by remember { mutableStateOf<String?>(null) }
     var newName by rememberSaveable { mutableStateOf("") }
+    var renamePlaylist by rememberSaveable { mutableStateOf<String?>(null) }
+    var renameName by rememberSaveable { mutableStateOf("") }
+    val context = LocalContext.current
+    val localFilesPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        uris.forEach { uri ->
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
+        onAddLocalFiles(uris)
+    }
     if (showCreate) AlertDialog(
         onDismissRequest = { showCreate = false },
         title = { Text("New playlist") },
@@ -477,16 +495,24 @@ private fun LibraryScreen(
         confirmButton = { TextButton(onClick = { vm.deletePlaylist(name); playlistToDelete = null }) { Text("Delete") } },
         dismissButton = { TextButton(onClick = { playlistToDelete = null }) { Text("Cancel") } },
     ) }
+    renamePlaylist?.let { oldName -> AlertDialog(
+        onDismissRequest = { renamePlaylist = null },
+        title = { Text("Rename playlist") },
+        text = { OutlinedTextField(value = renameName, onValueChange = { renameName = it }, singleLine = true, label = { Text("Playlist name") }) },
+        confirmButton = { TextButton(enabled = renameName.isNotBlank(), onClick = { vm.renamePlaylist(oldName, renameName); renamePlaylist = null }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = { renamePlaylist = null }) { Text("Cancel") } },
+    ) }
     val detail = route != "library"
-    val tracks = when (route) { "liked" -> vm.likedTracks; "playlist" -> vm.playlists[playlistName].orEmpty(); else -> emptyList() }
+    val tracks = when (route) { "liked" -> vm.likedTracks; "playlist" -> vm.playlists[playlistName].orEmpty(); "local" -> vm.localTracks; else -> emptyList() }
     Column(modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
             if (detail) IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, contentDescription = "Back") }
             Column(Modifier.weight(1f)) {
-                Text(if (!detail) "Your library" else if (route == "liked") "Liked songs" else playlistName, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(if (!detail) "Your library" else when (route) { "liked" -> "Liked songs"; "local" -> "On this device"; else -> playlistName }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text(if (!detail) "Your music, kept close" else "${tracks.size} songs", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (!detail) IconButton(onClick = { showCreate = true }) { Icon(Icons.Filled.Add, contentDescription = "Create playlist", tint = MaterialTheme.colorScheme.primary) }
+            if (route == "local") IconButton(onClick = { localFilesPicker.launch(arrayOf("audio/*")) }) { Icon(Icons.Filled.Add, contentDescription = "Add audio files", tint = MaterialTheme.colorScheme.primary) }
         }
         if (!detail) {
             LazyColumn(contentPadding = PaddingValues(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -501,6 +527,18 @@ private fun LibraryScreen(
                                 Text("${vm.likedTracks.size} songs", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Icon(Icons.Filled.PlaylistAdd, contentDescription = "Open liked songs", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                item {
+                    GlassCard(Modifier.fillMaxWidth(), onClick = onOpenLocal) {
+                        Row(Modifier.padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.AudioFile, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(30.dp))
+                            Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                                Text("On this device", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text("${vm.localTracks.size} audio files", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Icon(Icons.Filled.PlaylistAdd, contentDescription = "Open local audio", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -524,6 +562,7 @@ private fun LibraryScreen(
                                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Playlist options") }
                                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                     DropdownMenuItem(text = { Text("Open") }, onClick = { menu = false; onOpenPlaylist(name) })
+                                    DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; renameName = name; renamePlaylist = name })
                                     DropdownMenuItem(text = { Text("Delete playlist") }, onClick = { menu = false; playlistToDelete = name })
                                 }
                             }
@@ -538,7 +577,12 @@ private fun LibraryScreen(
                 }
             }
             LazyColumn(contentPadding = PaddingValues(bottom = 20.dp)) {
-                if (tracks.isEmpty()) item { EmptyHint(if (route == "liked") "Songs you like will show up here" else "This playlist is empty", if (route == "liked") "Tap the heart on a song to save it" else "Add tracks from the Home tab") }
+                if (tracks.isEmpty()) item {
+                    EmptyHint(
+                        when (route) { "liked" -> "Songs you like will show up here"; "local" -> "No local audio yet"; else -> "This playlist is empty" },
+                        when (route) { "liked" -> "Tap the heart on a song to save it"; "local" -> "Tap + to add audio files from your device"; else -> "Add tracks from the Home tab" },
+                    )
+                }
                 items(tracks, key = { it.id }) { track ->
                     TrackRow(
                         vm,
@@ -547,7 +591,13 @@ private fun LibraryScreen(
                         onPlay = { vm.playCollection(tracks, tracks.indexOf(track)) },
                         onPlayNext = { vm.playNext(track) },
                         onEnqueue = { vm.enqueue(track) },
-                        onRemove = if (route == "playlist") ({ vm.removeFromPlaylist(playlistName, track) }) else null,
+                        onRemove = when (route) {
+                            "playlist" -> ({ vm.removeFromPlaylist(playlistName, track) })
+                            "local" -> ({ vm.removeLocalTrack(track) })
+                            else -> null
+                        },
+                        onMoveUp = if (route == "playlist" && tracks.indexOf(track) > 0) ({ vm.movePlaylistTrack(playlistName, tracks.indexOf(track), tracks.indexOf(track) - 1) }) else null,
+                        onMoveDown = if (route == "playlist" && tracks.indexOf(track) < tracks.lastIndex) ({ vm.movePlaylistTrack(playlistName, tracks.indexOf(track), tracks.indexOf(track) + 1) }) else null,
                     )
                 }
             }
@@ -557,6 +607,22 @@ private fun LibraryScreen(
 
 @Composable
 private fun SettingsScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
+    var pendingLibraryImport by remember { mutableStateOf<android.net.Uri?>(null) }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let(vm::exportLibrary)
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        pendingLibraryImport = uri
+    }
+    pendingLibraryImport?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingLibraryImport = null },
+            title = { Text("Replace this library?") },
+            text = { Text("Importing replaces your current liked songs, playlists, and listening history.") },
+            confirmButton = { TextButton(onClick = { vm.importLibrary(uri); pendingLibraryImport = null }) { Text("Import") } },
+            dismissButton = { TextButton(onClick = { pendingLibraryImport = null }) { Text("Cancel") } },
+        )
+    }
     LazyColumn(
         modifier.fillMaxSize().padding(horizontal = 20.dp),
         contentPadding = PaddingValues(top = 18.dp, bottom = 28.dp),
@@ -566,6 +632,41 @@ private fun SettingsScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
             Column(Modifier.padding(bottom = 2.dp)) {
                 Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text("Make Melora feel like yours", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        item {
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp)) {
+                    Text("Library backup file", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Export or restore liked songs, playlists, and listening history. Local file links only work on this device.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    vm.libraryStorageError?.let { Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { exportLauncher.launch("Melora-library.json") }) { Text("Export") }
+                        TextButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/*")) }) { Text("Import") }
+                    }
+                }
+            }
+        }
+        item {
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Playback diagnostics", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        if (vm.playbackDiagnostics.isNotEmpty()) TextButton(onClick = vm::clearPlaybackDiagnostics) { Text("Clear") }
+                    }
+                    Text("Saved on this device only", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (vm.playbackDiagnostics.isEmpty()) {
+                        Text("No playback errors recorded", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        vm.playbackDiagnostics.take(5).forEach { diagnostic ->
+                            Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                                Text("${diagnostic.title} · ${diagnostic.code}", style = MaterialTheme.typography.labelLarge)
+                                Text(diagnostic.detail.take(180), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
             }
         }
         item {
@@ -711,6 +812,8 @@ private fun TrackRow(
     onPlayNext: () -> Unit,
     onEnqueue: () -> Unit,
     onRemove: (() -> Unit)? = null,
+    onMoveUp: (() -> Unit)? = null,
+    onMoveDown: (() -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
@@ -787,6 +890,8 @@ private fun TrackRow(
                     }
                 }
                 if (onRemove != null) DropdownMenuItem(text = { Text("Remove from playlist") }, onClick = { menu = false; onRemove() })
+                if (onMoveUp != null) DropdownMenuItem(text = { Text("Move up") }, onClick = { menu = false; onMoveUp() })
+                if (onMoveDown != null) DropdownMenuItem(text = { Text("Move down") }, onClick = { menu = false; onMoveDown() })
             }
         }
     }
@@ -922,6 +1027,7 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
     }
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var showAudioOutputs by rememberSaveable { mutableStateOf(false) }
+    var showSleepTimer by rememberSaveable { mutableStateOf(false) }
 
     if (showAudioOutputs) AlertDialog(
         onDismissRequest = { showAudioOutputs = false },
@@ -930,7 +1036,34 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
             if (vm.audioOutputs.isEmpty()) Text("No audio output devices are available.")
             else Column { vm.audioOutputs.forEach { Text(it, Modifier.padding(vertical = 5.dp)) } }
         },
-        confirmButton = { TextButton(onClick = { showAudioOutputs = false }) { Text("Close") } },
+        confirmButton = {
+            Row {
+                TextButton(onClick = { showAudioOutputs = false }) { Text("Close") }
+                TextButton(onClick = { showAudioOutputs = false; vm.openSystemAudioOutputPicker() }) { Text("Change output") }
+            }
+        },
+    )
+    if (showSleepTimer) AlertDialog(
+        onDismissRequest = { showSleepTimer = false },
+        title = { Text("Sleep timer") },
+        text = {
+            Column {
+                Text("Pause playback after a set time.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (vm.sleepTimerRemainingMs > 0L) {
+                    Spacer(Modifier.height(8.dp))
+                    Text("Remaining ${formatClock(vm.sleepTimerRemainingMs)}", fontWeight = FontWeight.SemiBold)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    listOf(15, 30, 45, 60).forEach { minutes ->
+                        TextButton(onClick = { vm.setSleepTimer(minutes); showSleepTimer = false }) { Text("${minutes}m") }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (vm.sleepTimerRemainingMs > 0L) TextButton(onClick = { vm.setSleepTimer(0); showSleepTimer = false }) { Text("Cancel timer") }
+            else TextButton(onClick = { showSleepTimer = false }) { Text("Close") }
+        },
     )
 
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
@@ -954,6 +1087,9 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                         contentDescription = "Queue",
                         tint = if (showQueue) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     )
+                }
+                IconButton(onClick = { showSleepTimer = true }) {
+                    Icon(Icons.Filled.Alarm, contentDescription = "Sleep timer", tint = if (vm.sleepTimerRemainingMs > 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                 }
             }
 

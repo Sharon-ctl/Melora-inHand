@@ -4,6 +4,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -12,6 +14,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -36,6 +39,8 @@ import uniffi.melora_ffi.MeloraException
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var retriedId: String? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var sleepTimerTask: Runnable? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -47,8 +52,9 @@ class PlaybackService : MediaSessionService() {
             .setAllowCrossProtocolRedirects(true)
 
         // melora://track/<videoId> becomes the real stream URL at load time.
+        val defaultDataSource = DefaultDataSource.Factory(this, http)
         val resolving = ResolvingDataSource.Factory(
-            http,
+            defaultDataSource,
             ResolvingDataSource.Resolver { spec ->
                 if (spec.uri.scheme != SCHEME) {
                     spec
@@ -111,6 +117,11 @@ class PlaybackService : MediaSessionService() {
             .setCallback(Callback())
             .build()
 
+        getSharedPreferences("melora_settings", Context.MODE_PRIVATE)
+            .getLong("sleep_timer_deadline", 0L)
+            .takeIf { it > System.currentTimeMillis() }
+            ?.let(::scheduleSleepTimer)
+
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this).build().apply {
                 setSmallIcon(R.drawable.ic_notification)
@@ -120,6 +131,49 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_SET_SLEEP_TIMER -> scheduleSleepTimer(intent.getLongExtra(EXTRA_SLEEP_TIMER_DEADLINE, 0L))
+            ACTION_CANCEL_SLEEP_TIMER -> cancelSleepTimer()
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    private fun scheduleSleepTimer(deadline: Long) {
+        cancelSleepTimer()
+        if (deadline <= 0L) return
+        val task = Runnable {
+            if (System.currentTimeMillis() < deadline) {
+                scheduleSleepTimer(deadline)
+            } else {
+                session?.player?.pause()
+                persistPlaybackState()
+                getSharedPreferences("melora_settings", Context.MODE_PRIVATE).edit().remove("sleep_timer_deadline").apply()
+                sleepTimerTask = null
+            }
+        }
+        sleepTimerTask = task
+        handler.postDelayed(task, (deadline - System.currentTimeMillis()).coerceAtLeast(0L).coerceAtMost(60_000L))
+    }
+
+    private fun cancelSleepTimer() {
+        sleepTimerTask?.let(handler::removeCallbacks)
+        sleepTimerTask = null
+    }
+
+    private fun persistPlaybackState() {
+        val item = session?.player?.currentMediaItem ?: return
+        val metadata = item.mediaMetadata
+        getSharedPreferences("melora_playback", Context.MODE_PRIVATE).edit()
+            .putString("id", item.mediaId)
+            .putString("title", metadata.title?.toString().orEmpty())
+            .putString("artist", metadata.artist?.toString().orEmpty())
+            .putString("art", metadata.artworkUri?.toString().orEmpty())
+            .putLong("duration", metadata.durationMs?.coerceAtLeast(0L) ?: 0L)
+            .putLong("position", session?.player?.currentPosition?.coerceAtLeast(0L) ?: 0L)
+            .apply()
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = session?.player
         // Keep the session and its paused media item alive after the activity is swiped away.
@@ -128,6 +182,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        cancelSleepTimer()
         session?.run {
             player.release()
             release()
@@ -145,10 +200,11 @@ class PlaybackService : MediaSessionService() {
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> {
             val playable = mediaItems.map {
-                it.buildUpon()
-                    .setUri("$SCHEME://track/${it.mediaId}")
-                    .setMimeType(MimeTypes.AUDIO_MP4)
-                    .build()
+                if (it.localConfiguration?.uri?.scheme == "content") it
+                else it.buildUpon()
+                        .setUri("$SCHEME://track/${it.mediaId}")
+                        .setMimeType(MimeTypes.AUDIO_MP4)
+                        .build()
             }
             return Futures.immediateFuture(ImmutableList.copyOf(playable))
         }
@@ -168,18 +224,21 @@ class PlaybackService : MediaSessionService() {
                 .setIsPlayable(true)
             prefs.getLong("duration", 0L).takeIf { it > 0L }?.let(metadataBuilder::setDurationMs)
             val metadata = metadataBuilder.build()
-            val item = MediaItem.Builder()
+            val itemBuilder = MediaItem.Builder()
                 .setMediaId(id)
-                .setUri("$SCHEME://track/$id")
-                .setMimeType(MimeTypes.AUDIO_MP4)
+                .setUri(if (id.startsWith("local:")) Uri.parse(id.removePrefix("local:")) else Uri.parse("$SCHEME://track/$id"))
                 .setMediaMetadata(metadata)
-                .build()
+            if (!id.startsWith("local:")) itemBuilder.setMimeType(MimeTypes.AUDIO_MP4)
+            val item = itemBuilder.build()
             val position = prefs.getLong("position", 0L).coerceAtLeast(0L)
             return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(listOf(item), 0, position))
         }
     }
 
-    private companion object {
+    companion object Actions {
         const val SCHEME = "melora"
+        const val ACTION_SET_SLEEP_TIMER = "app.melora.inhand.action.SET_SLEEP_TIMER"
+        const val ACTION_CANCEL_SLEEP_TIMER = "app.melora.inhand.action.CANCEL_SLEEP_TIMER"
+        const val EXTRA_SLEEP_TIMER_DEADLINE = "sleep_timer_deadline"
     }
 }

@@ -54,6 +54,13 @@ data class AppUpdate(
     val notes: String,
 )
 
+data class PlaybackDiagnostic(
+    val timestampMs: Long,
+    val title: String,
+    val code: String,
+    val detail: String,
+)
+
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val engine = (app as MeloraApp).engine
 
@@ -80,6 +87,14 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var recentTracks by mutableStateOf<List<TrackInfo>>(emptyList())
         private set
+    var localTracks by mutableStateOf<List<TrackInfo>>(emptyList())
+        private set
+    var playbackDiagnostics by mutableStateOf<List<PlaybackDiagnostic>>(emptyList())
+        private set
+    var libraryStorageError by mutableStateOf<String?>(null)
+        private set
+    var sleepTimerRemainingMs by mutableLongStateOf(0L)
+        private set
     var audioOutputs by mutableStateOf<List<String>>(emptyList())
         private set
     var accentColorIndex by mutableIntStateOf(0)
@@ -100,6 +115,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var waitingForInstallPermission by mutableStateOf(false)
     private var updateDownloadJob: Job? = null
     private var updateDownloadId = -1L
+    private var sleepTimerJob: Job? = null
 
     // Playback (mirrors the MediaController)
     var current by mutableStateOf<MediaItem?>(null)
@@ -132,6 +148,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var recommendationQuery = "popular songs"
     private var lastPersistedId = ""
     private var lastPersistedPositionMs = -1L
+    private var retryingErrorForId: String? = null
     private var savedVolume = 1f
     private var autoplayEnabled = false
     private var autoplayJob: Job? = null
@@ -146,6 +163,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             sync(player)
+            if (player.playbackState == Player.STATE_READY && retryingErrorForId == player.currentMediaItem?.mediaId) {
+                retryingErrorForId = null
+                if (message == "Reconnecting to the audio stream…") message = null
+            }
             if (player.playbackState != Player.STATE_READY || !player.isPlaying) persistPlayback(player)
         }
 
@@ -155,6 +176,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val c = controller ?: return
+            retryingErrorForId = null
             mediaItem?.mediaId?.let { id ->
                 priorityQueueIds.remove(id)
                 mediaItem.toTrackInfo()?.let(::rememberRecentlyPlayed)
@@ -180,8 +202,13 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            message = "Couldn't play that track"
-            controller?.let { if (it.hasNextMediaItem()) it.seekToNextMediaItem() }
+            val id = controller?.currentMediaItem?.mediaId
+            if (id != null && retryingErrorForId != id) {
+                retryingErrorForId = id
+                message = "Reconnecting to the audio stream…"
+            } else {
+                reportPlaybackError(error)
+            }
         }
     }
 
@@ -197,6 +224,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         volume = savedVolume
         loadLibrary()
         recentlyPlayedIds.addAll(recentTracks.map { it.id })
+        loadPlaybackDiagnostics()
+        restoreSleepTimer()
         loadRecommendations()
         loadSimilarSongs()
         connectController()
@@ -317,6 +346,60 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         audioOutputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             .map { device -> device.productName?.toString()?.takeIf(String::isNotBlank) ?: outputTypeName(device.type) }
             .distinct()
+    }
+
+    fun openSystemAudioOutputPicker() {
+        val context = getApplication<Application>()
+        val intent = Intent("com.android.settings.panel.action.MEDIA_OUTPUT")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+            .onFailure { message = "Android’s audio output picker is unavailable on this device" }
+    }
+
+    fun setSleepTimer(minutes: Int) {
+        if (minutes <= 0) {
+            val context = getApplication<Application>()
+            sleepTimerJob?.cancel()
+            sleepTimerJob = null
+            sleepTimerRemainingMs = 0L
+            context.getSharedPreferences("melora_settings", Context.MODE_PRIVATE).edit()
+                .remove("sleep_timer_deadline").apply()
+            context.startService(Intent(context, PlaybackService::class.java).setAction(PlaybackService.ACTION_CANCEL_SLEEP_TIMER))
+            return
+        }
+        setSleepTimerDeadline(System.currentTimeMillis() + minutes * 60_000L)
+    }
+
+    private fun setSleepTimerDeadline(deadline: Long) {
+        val context = getApplication<Application>()
+        if (deadline <= System.currentTimeMillis()) return
+        context.getSharedPreferences("melora_settings", Context.MODE_PRIVATE).edit()
+            .putLong("sleep_timer_deadline", deadline).apply()
+        context.startService(
+            Intent(context, PlaybackService::class.java)
+                .setAction(PlaybackService.ACTION_SET_SLEEP_TIMER)
+                .putExtra(PlaybackService.EXTRA_SLEEP_TIMER_DEADLINE, deadline),
+        )
+        sleepTimerJob?.cancel()
+        sleepTimerJob = viewModelScope.launch {
+            while (isActive) {
+                sleepTimerRemainingMs = (deadline - System.currentTimeMillis()).coerceAtLeast(0L)
+                if (sleepTimerRemainingMs == 0L) {
+                    context.getSharedPreferences("melora_settings", Context.MODE_PRIVATE).edit()
+                        .remove("sleep_timer_deadline").apply()
+                    break
+                }
+                delay(1_000L)
+            }
+        }
+    }
+
+    private fun restoreSleepTimer() {
+        val deadline = getApplication<Application>()
+            .getSharedPreferences("melora_settings", Context.MODE_PRIVATE)
+            .getLong("sleep_timer_deadline", 0L)
+        if (deadline <= System.currentTimeMillis()) return
+        setSleepTimerDeadline(deadline)
     }
 
     private fun outputTypeName(type: Int) = when (type) {
@@ -621,6 +704,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val MAX_UPDATE_APK_BYTES = 150L * 1024L * 1024L
+        const val MAX_LIBRARY_IMPORT_CHARS = 8 * 1024 * 1024
     }
 
     private data class StagedInstall(val installer: PackageInstaller, val sessionId: Int)
@@ -716,6 +800,168 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         saveLibrary()
     }
 
+    fun renamePlaylist(oldName: String, newName: String) {
+        val clean = newName.trim()
+        if (clean.isBlank() || oldName !in playlists) return
+        if (clean != oldName && playlists.keys.any { it.equals(clean, ignoreCase = true) }) {
+            message = "A playlist with that name already exists"
+            return
+        }
+        val reordered = linkedMapOf<String, List<TrackInfo>>()
+        playlists.forEach { (name, tracks) -> reordered[if (name == oldName) clean else name] = tracks }
+        playlists = reordered
+        saveLibrary()
+        message = "Renamed playlist to $clean"
+    }
+
+    fun movePlaylistTrack(name: String, from: Int, to: Int) {
+        val tracks = playlists[name].orEmpty()
+        if (from !in tracks.indices || to !in tracks.indices || from == to) return
+        val moved = tracks.toMutableList().apply { add(to, removeAt(from)) }
+        playlists = playlists + (name to moved)
+        saveLibrary()
+    }
+
+    fun addLocalFiles(uris: List<Uri>) {
+        val currentIds = localTracks.mapTo(mutableSetOf()) { it.id }
+        val added = uris.mapNotNull { uri ->
+            val id = "local:$uri"
+            if (!currentIds.add(id)) return@mapNotNull null
+            val displayName = runCatching {
+                getApplication<Application>().contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                    val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
+                }
+            }.getOrNull()
+            TrackInfo(
+                id = id,
+                title = displayName?.substringBeforeLast('.', displayName)?.ifBlank { displayName } ?: "Audio track",
+                artist = "On this device",
+                durationSecs = null,
+                artUrl = "",
+            )
+        }
+        if (added.isNotEmpty()) {
+            localTracks = localTracks + added
+            saveLibrary()
+            message = "Added ${added.size} local ${if (added.size == 1) "track" else "tracks"}"
+        }
+    }
+
+    fun removeLocalTrack(track: TrackInfo) {
+        localTracks = localTracks.filterNot { it.id == track.id }
+        playlists = playlists.mapValues { (_, tracks) -> tracks.filterNot { it.id == track.id } }
+        saveLibrary()
+    }
+
+    fun exportLibrary(uri: Uri) {
+        runCatching {
+            val stream = getApplication<Application>().contentResolver.openOutputStream(uri)
+                ?: error("Could not open the export destination")
+            stream.bufferedWriter(Charsets.UTF_8).use { it.write(libraryJson().toString(2)) }
+            message = "Library exported"
+        }.onFailure { message = "Could not export library: ${it.message ?: "storage error"}" }
+    }
+
+    fun importLibrary(uri: Uri) {
+        runCatching {
+            val text = readLibraryFile(uri)
+            val root = JSONObject(text)
+            require(root.optInt("formatVersion", 1) in 1..2) { "Unsupported library file version" }
+            val importedLikes = decodeTracks(root.optJSONArray("liked")?.toString())
+            val importedPlaylists = decodePlaylists(root.optJSONObject("playlists"))
+            val importedRecent = decodeTracks(root.optJSONArray("recent")?.toString())
+            val importedLocal = decodeTracks(root.optJSONArray("local")?.toString())
+            likedTracks = importedLikes
+            playlists = importedPlaylists
+            recentTracks = importedRecent
+            localTracks = importedLocal
+            recentlyPlayedIds.clear()
+            recentlyPlayedIds.addAll(importedRecent.map { it.id })
+            saveLibrary()
+            message = "Library imported"
+        }.onFailure { message = "Could not import library: ${it.message ?: "invalid file"}" }
+    }
+
+    private fun libraryJson() = JSONObject()
+        .put("formatVersion", 2)
+        .put("liked", encodeTracks(likedTracks))
+        .put("playlists", JSONObject().apply { playlists.forEach { (name, tracks) -> put(name, encodeTracks(tracks)) } })
+        .put("recent", encodeTracks(recentTracks))
+        .put("local", encodeTracks(localTracks))
+
+    private fun readLibraryFile(uri: Uri): String {
+        val input = getApplication<Application>().contentResolver.openInputStream(uri)
+            ?: error("Could not read the selected file")
+        return input.bufferedReader(Charsets.UTF_8).use { reader ->
+            val text = StringBuilder()
+            val buffer = CharArray(8_192)
+            while (true) {
+                val read = reader.read(buffer)
+                if (read < 0) break
+                require(text.length + read <= MAX_LIBRARY_IMPORT_CHARS) { "Library file is too large" }
+                text.append(buffer, 0, read)
+            }
+            text.toString()
+        }
+    }
+
+    private fun loadPlaybackDiagnostics() {
+        val file = AtomicFile(File(getApplication<Application>().filesDir, "melora_diagnostics.json"))
+        playbackDiagnostics = runCatching {
+            val array = org.json.JSONArray(file.openRead().bufferedReader().use { it.readText() })
+            List(array.length()) { i ->
+                val row = array.getJSONObject(i)
+                PlaybackDiagnostic(row.optLong("time"), row.optString("title"), row.optString("code"), row.optString("detail"))
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun reportPlaybackError(error: PlaybackException) {
+        val title = controller?.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty().ifBlank { "This song" }
+        val causes = generateSequence<Throwable>(error) { it.cause }.mapNotNull { it.message }.filter { it.isNotBlank() }.toList()
+        val causeText = causes.firstOrNull { it.contains("can't play", ignoreCase = true) }
+            ?: causes.firstOrNull { it.contains("timeout", ignoreCase = true) || it.contains("network", ignoreCase = true) }
+            ?: causes.firstOrNull().orEmpty()
+        val detail = when {
+            causeText.contains("can't play this:", ignoreCase = true) -> {
+                val reason = causeText.substringAfter(':').trim().substringBefore('\n')
+                "This track isn't available${reason.takeIf { it.isNotBlank() }?.let { ": $it"}.orEmpty()}"
+            }
+            causeText.contains("timeout", ignoreCase = true) || causeText.contains("network", ignoreCase = true) -> "Check your internet connection and try again."
+            causeText.contains("stream lookup failed", ignoreCase = true) -> "The streaming service couldn't find an audio stream. Try again later."
+            error.errorCodeName.contains("NETWORK", ignoreCase = true) -> "Check your internet connection and try again."
+            error.errorCodeName.contains("DECODING", ignoreCase = true) -> "This audio format could not be decoded."
+            else -> "Playback stopped. Tap Play to retry."
+        }
+        message = "$title: $detail"
+        val safeDetail = (causeText.ifBlank { detail })
+            .replace(Regex("https?://[^\\s]+"), "[stream URL]")
+            .take(300)
+        playbackDiagnostics = (listOf(PlaybackDiagnostic(System.currentTimeMillis(), title, error.errorCodeName, safeDetail)) + playbackDiagnostics).take(30)
+        persistPlaybackDiagnostics()
+    }
+
+    fun clearPlaybackDiagnostics() {
+        playbackDiagnostics = emptyList()
+        persistPlaybackDiagnostics()
+        message = "Playback diagnostics cleared"
+    }
+
+    private fun persistPlaybackDiagnostics() {
+        val file = AtomicFile(File(getApplication<Application>().filesDir, "melora_diagnostics.json"))
+        val stream = runCatching { file.startWrite() }.getOrNull() ?: return
+        runCatching {
+            val array = JSONArray().apply {
+                playbackDiagnostics.forEach { entry ->
+                    put(JSONObject().put("time", entry.timestampMs).put("title", entry.title).put("code", entry.code).put("detail", entry.detail))
+                }
+            }
+            stream.write(array.toString().toByteArray(Charsets.UTF_8))
+            file.finishWrite(stream)
+        }.onFailure { file.failWrite(stream) }
+    }
+
     private fun loadLibrary() {
         val data = dataFile()
         if (data.baseFile.exists()) {
@@ -724,7 +970,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 likedTracks = decodeTracks(root.optJSONArray("liked")?.toString())
                 playlists = decodePlaylists(root.optJSONObject("playlists"))
                 recentTracks = decodeTracks(root.optJSONArray("recent")?.toString())
-            }
+                localTracks = decodeTracks(root.optJSONArray("local")?.toString())
+            }.onFailure { libraryStorageError = "Saved library could not be read. The file was kept so it can be recovered." }
             return
         }
         val prefs = getApplication<Application>().getSharedPreferences("melora_library", Context.MODE_PRIVATE)
@@ -739,9 +986,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private fun saveLibrary() {
         val encodedPlaylists = JSONObject()
         playlists.forEach { (name, tracks) -> encodedPlaylists.put(name, encodeTracks(tracks)) }
-        val root = JSONObject().put("version", 1).put("liked", encodeTracks(likedTracks))
+        val root = JSONObject().put("version", 2).put("liked", encodeTracks(likedTracks))
             .put("playlists", encodedPlaylists).put("recent", encodeTracks(recentTracks))
-        runCatching {
+            .put("local", encodeTracks(localTracks))
+        val result = runCatching {
             val data = dataFile()
             val stream = data.startWrite()
             try {
@@ -752,6 +1000,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 throw error
             }
         }
+        libraryStorageError = result.exceptionOrNull()?.let { "Library could not be saved: ${it.message ?: "storage error"}" }
     }
 
     private fun dataFile() = AtomicFile(File(getApplication<Application>().filesDir, "melora_data.json"))
@@ -973,7 +1222,18 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun togglePlay() {
         val c = controller ?: return
-        if (c.playWhenReady && c.playbackState != Player.STATE_ENDED) c.pause() else c.play()
+        if (c.playWhenReady && c.playbackState != Player.STATE_ENDED) {
+            c.pause()
+        } else {
+            when (c.playbackState) {
+                Player.STATE_IDLE -> c.prepare()
+                Player.STATE_ENDED -> {
+                    c.seekToDefaultPosition()
+                    c.prepare()
+                }
+            }
+            c.play()
+        }
     }
 
     fun next() {
@@ -1073,10 +1333,9 @@ private fun TrackInfo.toItem(): MediaItem {
         .setIsPlayable(true)
         .setIsBrowsable(false)
     durationSecs?.let { meta.setDurationMs(it.toLong() * 1000L) }
-    return MediaItem.Builder()
-        .setMediaId(id)
-        .setMediaMetadata(meta.build())
-        .build()
+    val builder = MediaItem.Builder().setMediaId(id).setMediaMetadata(meta.build())
+    if (id.startsWith("local:")) builder.setUri(Uri.parse(id.removePrefix("local:")))
+    return builder.build()
 }
 
 private fun MeloraException.reason(): String = when (this) {
