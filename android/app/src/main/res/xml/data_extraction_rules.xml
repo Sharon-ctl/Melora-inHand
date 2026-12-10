@@ -4,10 +4,12 @@
         <include domain="sharedpref" path="melora_library.xml" />
         <include domain="sharedpref" path="melora_settings.xml" />
         <include domain="sharedpref" path="melora_playback.xml" />
+        <include domain="file" path="melora_data.json" />
     </cloud-backup>
     <device-transfer>
         <include domain="sharedpref" path="melora_library.xml" />
         <include domain="sharedpref" path="melora_settings.xml" />
         <include domain="sharedpref" path="melora_playback.xml" />
+        <include domain="file" path="melora_data.json" />
     </device-transfer>
 </data-extraction-rules>

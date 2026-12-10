@@ -73,6 +73,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VolumeDown
+import androidx.compose.material.icons.filled.VolumeMute
+import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.SpeakerGroup
 import androidx.compose.material3.CircularProgressIndicator
@@ -168,7 +170,11 @@ fun MeloraRoot(vm: PlayerViewModel) {
             bottomBar = {
                 Column {
                     if (vm.current != null) MiniPlayer(vm) { expanded = true }
-                    MainNavigation(tab) { tab = it; if (it == 1) libraryRoute = "library" }
+                    MainNavigation(tab) {
+                        tab = it
+                        if (it == 0) vm.clearSearch()
+                        if (it == 1) libraryRoute = "library"
+                    }
                 }
             },
         ) { pad ->
@@ -232,6 +238,7 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
     var selectedGenre by rememberSaveable { mutableStateOf("All genres") }
     var selectedArtist by rememberSaveable { mutableStateOf("All artists") }
     var categoryDialog by rememberSaveable { mutableStateOf("") }
+    var showRecent by rememberSaveable { mutableStateOf(false) }
     val artistChoices = remember(vm.recommendations, vm.likedTracks) {
         (vm.likedTracks.map { it.artist } + vm.recommendations.map { it.artist } + listOf("Arijit Singh", "Taylor Swift", "The Weeknd", "Anirudh Ravichander"))
             .filter { it.isNotBlank() }.distinct().take(12)
@@ -276,6 +283,27 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
         },
         confirmButton = { TextButton(onClick = { categoryDialog = "" }) { Text("Done") } },
     )
+    if (showRecent) AlertDialog(
+        onDismissRequest = { showRecent = false },
+        title = { Text("Recent songs listened") },
+        text = {
+            if (vm.recentTracks.isEmpty()) {
+                Text("Songs you play will appear here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                LazyColumn(Modifier.heightIn(max = 440.dp)) {
+                    items(vm.recentTracks, key = { "recent-${it.id}" }) { track ->
+                        TrackRow(
+                            vm, track,
+                            onPlay = { vm.play(track); showRecent = false },
+                            onPlayNext = { vm.playNext(track) },
+                            onEnqueue = { vm.enqueue(track) },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { showRecent = false }) { Text("Close") } },
+    )
     Box(modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
         Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
@@ -284,6 +312,19 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
                 Column(Modifier.weight(1f)) {
                     Text("Melora", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                 }
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+                    modifier = Modifier.clickable { showRecent = true },
+                ) {
+                    Text(
+                        "Recent songs listened",
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
                 MeloraLogo(Modifier.size(48.dp), 16.dp)
             }
             Spacer(Modifier.height(18.dp))
@@ -880,6 +921,17 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
         )
     }
     var showQueue by rememberSaveable { mutableStateOf(false) }
+    var showAudioOutputs by rememberSaveable { mutableStateOf(false) }
+
+    if (showAudioOutputs) AlertDialog(
+        onDismissRequest = { showAudioOutputs = false },
+        title = { Text("Available audio devices (${vm.audioOutputs.size})") },
+        text = {
+            if (vm.audioOutputs.isEmpty()) Text("No audio output devices are available.")
+            else Column { vm.audioOutputs.forEach { Text(it, Modifier.padding(vertical = 5.dp)) } }
+        },
+        confirmButton = { TextButton(onClick = { showAudioOutputs = false }) { Text("Close") } },
+    )
 
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
 
@@ -957,8 +1009,18 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                     vm.persistVolume()
                 }) {
                     Icon(
-                        if (vm.volume > 0f) Icons.Filled.VolumeDown else Icons.Filled.VolumeUp,
-                        contentDescription = if (vm.volume > 0f) "Mute" else "Unmute",
+                        when {
+                            vm.volume <= 0f -> Icons.Filled.VolumeOff
+                            vm.volume < 0.34f -> Icons.Filled.VolumeDown
+                            vm.volume < 0.67f -> Icons.Filled.VolumeMute
+                            else -> Icons.Filled.VolumeUp
+                        },
+                        contentDescription = when {
+                            vm.volume <= 0f -> "Unmute"
+                            vm.volume < 0.34f -> "Low volume"
+                            vm.volume < 0.67f -> "Medium volume"
+                            else -> "High volume"
+                        },
                         tint = dim,
                     )
                 }
@@ -970,8 +1032,8 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                     accent = MaterialTheme.colorScheme.primary,
                     thumbDiameter = 10.dp,
                 )
-                IconButton(onClick = vm::openAudioOutputPicker) {
-                    Icon(Icons.Filled.SpeakerGroup, contentDescription = "Choose audio output", tint = dim)
+                IconButton(onClick = { vm.openAudioOutputPicker(); showAudioOutputs = true }) {
+                    Icon(Icons.Filled.SpeakerGroup, contentDescription = "Show available audio devices", tint = dim)
                 }
             }
 
@@ -987,11 +1049,12 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                         tint = if (vm.shuffle) MaterialTheme.colorScheme.primary else dim,
                     )
                 }
-                IconButton(onClick = vm::previous) {
+                IconButton(onClick = vm::previous, enabled = vm.canGoPrevious) {
                     Icon(
                         painterResource(R.drawable.ic_melora_skip_previous),
                         contentDescription = "Previous",
                         modifier = Modifier.size(36.dp),
+                        tint = if (vm.canGoPrevious) MaterialTheme.colorScheme.onSurface else dim.copy(alpha = 0.38f),
                     )
                 }
                 FilledIconButton(

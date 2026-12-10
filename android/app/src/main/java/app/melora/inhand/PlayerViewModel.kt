@@ -3,6 +3,8 @@ package app.melora.inhand
 import android.app.Application
 import android.app.DownloadManager
 import android.app.PendingIntent
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -36,6 +38,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import android.util.AtomicFile
+import java.io.File
 import uniffi.melora_ffi.MeloraException
 import uniffi.melora_ffi.TrackInfo
 import java.net.HttpURLConnection
@@ -73,6 +77,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     var likedTracks by mutableStateOf<List<TrackInfo>>(emptyList())
         private set
     var playlists by mutableStateOf<Map<String, List<TrackInfo>>>(emptyMap())
+        private set
+    var recentTracks by mutableStateOf<List<TrackInfo>>(emptyList())
+        private set
+    var audioOutputs by mutableStateOf<List<String>>(emptyList())
         private set
     var accentColorIndex by mutableIntStateOf(0)
         private set
@@ -149,7 +157,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             val c = controller ?: return
             mediaItem?.mediaId?.let { id ->
                 priorityQueueIds.remove(id)
-                rememberRecentlyPlayed(id)
+                mediaItem.toTrackInfo()?.let(::rememberRecentlyPlayed)
                 if (autoplaySkipRequestedForId != id) autoplaySkipRequestedForId = null
                 if (autoplayEnabled && autoplayCandidateForId != id && autoplayRequestForId != id) {
                     cancelAutoplayRequest()
@@ -188,6 +196,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             .coerceIn(0f, 1f)
         volume = savedVolume
         loadLibrary()
+        recentlyPlayedIds.addAll(recentTracks.map { it.id })
         loadRecommendations()
         loadSimilarSongs()
         connectController()
@@ -304,16 +313,18 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openAudioOutputPicker() {
-        val context = getApplication<Application>()
-        val outputIntent = Intent("com.android.settings.panel.action.MEDIA_OUTPUT")
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        try {
-            context.startActivity(outputIntent)
-        } catch (_: Exception) {
-            runCatching {
-                context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }.onFailure { message = "Open Android Settings to choose an audio device" }
-        }
+        val audioManager = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioOutputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .map { device -> device.productName?.toString()?.takeIf(String::isNotBlank) ?: outputTypeName(device.type) }
+            .distinct()
+    }
+
+    private fun outputTypeName(type: Int) = when (type) {
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Phone speaker"
+        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "Earpiece"
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Wired headphones"
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER -> "Bluetooth audio"
+        else -> "Audio output"
     }
 
     // ---- search ----
@@ -342,6 +353,13 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissMessage() {
         message = null
+    }
+
+    fun clearSearch() {
+        searchJob?.cancel()
+        query = ""
+        results = emptyList()
+        searching = false
     }
 
     fun showLibraryMessage() {
@@ -603,7 +621,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val MAX_UPDATE_APK_BYTES = 150L * 1024L * 1024L
-        const val MAX_RECENTLY_PLAYED = 50
     }
 
     private data class StagedInstall(val installer: PackageInstaller, val sessionId: Int)
@@ -700,26 +717,53 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun loadLibrary() {
+        val data = dataFile()
+        if (data.baseFile.exists()) {
+            runCatching {
+                val root = JSONObject(data.openRead().bufferedReader().use { it.readText() })
+                likedTracks = decodeTracks(root.optJSONArray("liked")?.toString())
+                playlists = decodePlaylists(root.optJSONObject("playlists"))
+                recentTracks = decodeTracks(root.optJSONArray("recent")?.toString())
+            }
+            return
+        }
         val prefs = getApplication<Application>().getSharedPreferences("melora_library", Context.MODE_PRIVATE)
         likedTracks = decodeTracks(prefs.getString("liked", null))
-        val encoded = prefs.getString("playlists", null) ?: return
+        val encoded = prefs.getString("playlists", null)
         runCatching {
-            val source = JSONObject(encoded)
-            playlists = buildMap {
-                source.keys().forEach { name -> put(name, decodeTracks(source.optString(name))) }
-            }
+            playlists = decodePlaylists(encoded?.let(::JSONObject))
         }
+        saveLibrary()
     }
 
     private fun saveLibrary() {
         val encodedPlaylists = JSONObject()
         playlists.forEach { (name, tracks) -> encodedPlaylists.put(name, encodeTracks(tracks)) }
-        getApplication<Application>().getSharedPreferences("melora_library", Context.MODE_PRIVATE)
-            .edit()
-            .putString("liked", encodeTracks(likedTracks).toString())
-            .putString("playlists", encodedPlaylists.toString())
-            .apply()
+        val root = JSONObject().put("version", 1).put("liked", encodeTracks(likedTracks))
+            .put("playlists", encodedPlaylists).put("recent", encodeTracks(recentTracks))
+        runCatching {
+            val data = dataFile()
+            val stream = data.startWrite()
+            try {
+                stream.write(root.toString().toByteArray(Charsets.UTF_8))
+                data.finishWrite(stream)
+            } catch (error: Exception) {
+                data.failWrite(stream)
+                throw error
+            }
+        }
     }
+
+    private fun dataFile() = AtomicFile(File(getApplication<Application>().filesDir, "melora_data.json"))
+
+    private fun decodePlaylists(source: JSONObject?): Map<String, List<TrackInfo>> = source?.let {
+        buildMap {
+            source.keys().forEach { name ->
+                val value = source.opt(name)
+                put(name, decodeTracks(if (value is JSONArray) value.toString() else value?.toString()))
+            }
+        }
+    }.orEmpty()
 
     private fun encodeTracks(tracks: List<TrackInfo>) = JSONArray().apply {
         tracks.forEach { track ->
@@ -888,12 +932,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private fun hasQueuedNextItem(player: Player): Boolean =
         player.currentMediaItemIndex >= 0 && player.currentMediaItemIndex < player.mediaItemCount - 1
 
-    private fun rememberRecentlyPlayed(id: String) {
-        recentlyPlayedIds.remove(id)
-        recentlyPlayedIds.add(id)
-        while (recentlyPlayedIds.size > MAX_RECENTLY_PLAYED) {
-            recentlyPlayedIds.remove(recentlyPlayedIds.first())
-        }
+    private fun rememberRecentlyPlayed(track: TrackInfo) {
+        recentlyPlayedIds.remove(track.id)
+        recentlyPlayedIds.add(track.id)
+        recentTracks = listOf(track) + recentTracks.filterNot { it.id == track.id }
+        saveLibrary()
     }
 
     private fun cancelAutoplayRequest() {
@@ -953,6 +996,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun previous() = controller?.seekToPrevious() ?: Unit
 
+    val canGoPrevious: Boolean
+        get() = queueIndex > 0 || (current != null && positionMs > 3_000L)
+
     fun seekTo(ms: Long) {
         controller?.seekTo(ms)
         positionMs = ms
@@ -1003,6 +1049,18 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         controller?.release()
         controller = null
     }
+}
+
+private fun MediaItem.toTrackInfo(): TrackInfo? {
+    val metadata = mediaMetadata
+    if (mediaId.isBlank()) return null
+    return TrackInfo(
+        id = mediaId,
+        title = metadata.title?.toString().orEmpty(),
+        artist = metadata.artist?.toString().orEmpty(),
+        durationSecs = metadata.durationMs?.takeIf { it > 0L }?.div(1000L)?.toUInt(),
+        artUrl = metadata.artworkUri?.toString().orEmpty(),
+    )
 }
 
 /** Queue items carry only the id and metadata; the service adds the playable URI. */

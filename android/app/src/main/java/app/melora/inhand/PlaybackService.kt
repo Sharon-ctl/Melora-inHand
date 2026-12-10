@@ -1,6 +1,7 @@
 package app.melora.inhand
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.media3.common.AudioAttributes
@@ -9,6 +10,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -106,7 +108,7 @@ class PlaybackService : MediaSessionService() {
 
         session = MediaSession.Builder(this, player)
             .setSessionActivity(openApp)
-            .setCallback(Callback)
+            .setCallback(Callback())
             .build()
 
         setMediaNotificationProvider(
@@ -120,7 +122,9 @@ class PlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = session?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) stopSelf()
+        // Keep the session and its paused media item alive after the activity is swiped away.
+        // The notification's Play action must still have a prepared player to control.
+        if (player == null || player.mediaItemCount == 0) stopSelf()
     }
 
     override fun onDestroy() {
@@ -132,7 +136,8 @@ class PlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 
-    private object Callback : MediaSession.Callback {
+    @UnstableApi
+    private inner class Callback : MediaSession.Callback {
         /** Controllers send ids and metadata only; the service decides how to play them. */
         override fun onAddMediaItems(
             mediaSession: MediaSession,
@@ -146,6 +151,32 @@ class PlaybackService : MediaSessionService() {
                     .build()
             }
             return Futures.immediateFuture(ImmutableList.copyOf(playable))
+        }
+
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            isForPlayback: Boolean,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val prefs = this@PlaybackService.getSharedPreferences("melora_playback", Context.MODE_PRIVATE)
+            val id = prefs.getString("id", null)?.takeIf(String::isNotBlank)
+                ?: return Futures.immediateFailedFuture(IllegalStateException("No song to resume"))
+            val metadataBuilder = androidx.media3.common.MediaMetadata.Builder()
+                .setTitle(prefs.getString("title", "").orEmpty())
+                .setArtist(prefs.getString("artist", "").orEmpty())
+                .setArtworkUri(Uri.parse(prefs.getString("art", "").orEmpty()))
+                .setMediaType(androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC)
+                .setIsPlayable(true)
+            prefs.getLong("duration", 0L).takeIf { it > 0L }?.let(metadataBuilder::setDurationMs)
+            val metadata = metadataBuilder.build()
+            val item = MediaItem.Builder()
+                .setMediaId(id)
+                .setUri("$SCHEME://track/$id")
+                .setMimeType(MimeTypes.AUDIO_MP4)
+                .setMediaMetadata(metadata)
+                .build()
+            val position = prefs.getLong("position", 0L).coerceAtLeast(0L)
+            return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(listOf(item), 0, position))
         }
     }
 

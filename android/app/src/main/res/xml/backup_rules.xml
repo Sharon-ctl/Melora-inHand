@@ -3,4 +3,5 @@
     <include domain="sharedpref" path="melora_library.xml" />
     <include domain="sharedpref" path="melora_settings.xml" />
     <include domain="sharedpref" path="melora_playback.xml" />
+    <include domain="file" path="melora_data.json" />
 </full-backup-content>
