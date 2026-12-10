@@ -520,8 +520,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                         if (connection.responseCode !in 200..299) error("GitHub returned HTTP ${connection.responseCode}")
                         val release = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
                         val tag = release.optString("tag_name")
-                        val latestCode = versionCodeFromTag(tag) ?: error("The latest release has an invalid version tag")
-                        if (latestCode <= BuildConfig.VERSION_CODE) return@withContext null
+                        val versionComparison = compareVersionTags(tag, BuildConfig.VERSION_NAME)
+                            ?: error("The latest release has an invalid version tag")
+                        if (versionComparison <= 0) return@withContext null
                         val assets = release.optJSONArray("assets") ?: JSONArray()
                         val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
                             .firstOrNull { it.optString("name") == "Melora-inHand.apk" }
@@ -754,11 +755,17 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         buffering = false
     }
 
-    private fun versionCodeFromTag(tag: String): Int? {
-        val parts = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)$").matchEntire(tag)?.groupValues ?: return null
-        return runCatching {
-            parts[1].toInt() * 1_000_000 + parts[2].toInt() * 1_000 + parts[3].toInt()
-        }.getOrNull()
+    private fun compareVersionTags(tag: String, currentVersion: String): Int? {
+        val versionPattern = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)$")
+        val latest = versionPattern.matchEntire(tag)?.groupValues ?: return null
+        val current = versionPattern.matchEntire(currentVersion)?.groupValues ?: return null
+        for (index in 1..3) {
+            val latestPart = latest[index].toIntOrNull() ?: return null
+            val currentPart = current[index].toIntOrNull() ?: return null
+            val comparison = latestPart.compareTo(currentPart)
+            if (comparison != 0) return comparison
+        }
+        return 0
     }
 
     private companion object {
