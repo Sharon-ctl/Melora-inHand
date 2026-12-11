@@ -26,6 +26,8 @@ Run these checks on physical devices before calling a release production ready. 
 - [ ] Switch playback between built-in output and each connected Bluetooth media device while music is playing.
 - [ ] Confirm devices exposing multiple Bluetooth profiles appear once and audio remains audible after route changes.
 - [ ] Let autoplay run through several tracks; confirm played titles are not suggested again and notification Next appears for its prefetched track.
+- [ ] Add tracks with both Add to queue and Play next during playlist playback; confirm autoplay resumes after the last queued item.
+- [ ] Complete an in-app update and confirm the downloaded APK is removed after PackageInstaller stages it.
 - [ ] Connect with Android Auto and browse Recent songs, Liked songs, and Playlists.
 - [ ] Start a song and a playlist from Android Auto; verify next, previous, and resume controls.
 - [ ] Open synced lyrics, confirm the active line follows playback, and check the plain-lyrics fallback.

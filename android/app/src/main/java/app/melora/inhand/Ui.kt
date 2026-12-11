@@ -78,7 +78,6 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VolumeDown
-import androidx.compose.material.icons.filled.VolumeMute
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.SpeakerGroup
@@ -1241,8 +1240,7 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
                     Icon(
                         when {
                             vm.volume <= 0f -> Icons.Filled.VolumeOff
-                            vm.volume < 0.34f -> Icons.Filled.VolumeDown
-                            vm.volume < 0.67f -> Icons.Filled.VolumeMute
+                            vm.volume < 0.67f -> Icons.Filled.VolumeDown
                             else -> Icons.Filled.VolumeUp
                         },
                         contentDescription = when {

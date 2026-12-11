@@ -32,7 +32,9 @@ import androidx.media3.session.SessionToken
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -139,7 +141,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var sleepTimerJob: Job? = null
     private var lyricsJob: Job? = null
     private var lyricsLoadingTrackId: String? = null
-    private val lyricsCache = mutableMapOf<String, TrackLyrics?>()
+    private val lyricsCache = linkedMapOf<String, TrackLyrics>()
 
     // Playback (mirrors the MediaController)
     var current by mutableStateOf<MediaItem?>(null)
@@ -181,7 +183,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var autoplayCandidateForId: String? = null
     private var autoplayCandidate: TrackInfo? = null
     private var autoplaySkipRequestedForId: String? = null
-    private val recentlyPlayedIds = linkedSetOf<String>()
     private val priorityQueueIds = mutableListOf<String>()
 
     private val listener = object : Player.Listener {
@@ -247,7 +248,6 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             .coerceIn(0f, 1f)
         volume = savedVolume
         loadLibrary()
-        recentlyPlayedIds.addAll(recentTracks.map { it.id })
         loadPlaybackDiagnostics()
         restoreSleepTimer()
         loadRecommendations()
@@ -615,9 +615,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         lyricsLoadingTrackId = null
         lyrics = null
         lyricsMessage = ""
-        if (lyricsCache.containsKey(track.id)) {
-            lyrics = lyricsCache[track.id]
-            if (lyrics == null) lyricsMessage = "Lyrics aren’t available for this song."
+        lyricsCache.remove(track.id)?.let { cached ->
+            lyricsCache[track.id] = cached
+            lyrics = cached
+            lyricsMessage = if (cached.isInstrumental) "Instrumental track" else ""
             return
         }
         lyricsLoadingTrackId = track.id
@@ -625,7 +626,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         lyricsJob = viewModelScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) { fetchLyrics(track) }
-                lyricsCache[track.id] = result
+                if (result != null) {
+                    lyricsCache[track.id] = result
+                    while (lyricsCache.size > MAX_LYRICS_CACHE_SIZE) {
+                        lyricsCache.remove(lyricsCache.keys.first())
+                    }
+                }
                 lyrics = result
                 lyricsMessage = when {
                     result == null -> "Lyrics aren’t available for this song."
@@ -760,6 +766,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             preferences.edit().remove("update_install_status").apply()
         }
         if (!waitingForInstallPermission) {
+            resumePendingUpdateDownload()
             connectController()
             return
         }
@@ -773,10 +780,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cancelUpdateDownload() {
         updateDownloadJob?.cancel()
-        if (updateDownloadId >= 0L) {
-            (getApplication<Application>().getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).remove(updateDownloadId)
-        }
-        updateDownloadId = -1L
+        if (updateDownloadId >= 0L) removeDownloadedUpdate(
+            getApplication<Application>().getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager,
+            updateDownloadId,
+        )
         downloadingUpdate = false
         updateDownloadProgress = 0f
         updateMessage = "Update download cancelled."
@@ -794,10 +801,28 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, "Melora-${update.tag}.apk")
         val downloadId = manager.enqueue(request)
         updateDownloadId = downloadId
+        context.getSharedPreferences("melora_settings", Context.MODE_PRIVATE).edit()
+            .putLong(UPDATE_DOWNLOAD_ID_KEY, downloadId).apply()
         downloadingUpdate = true
         updateDownloadProgress = 0f
         updateMessage = "Downloading version ${update.versionName}…"
+        monitorUpdateDownload(manager, downloadId)
+    }
+
+    private fun resumePendingUpdateDownload() {
+        if (downloadingUpdate || updateDownloadId >= 0L) return
+        val context = getApplication<Application>()
+        val id = context.getSharedPreferences("melora_settings", Context.MODE_PRIVATE)
+            .getLong(UPDATE_DOWNLOAD_ID_KEY, -1L)
+        if (id < 0L) return
+        updateDownloadId = id
+        updateMessage = "Resuming update download…"
+        monitorUpdateDownload(context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager, id)
+    }
+
+    private fun monitorUpdateDownload(manager: DownloadManager, downloadId: Long) {
         updateDownloadJob?.cancel()
+        downloadingUpdate = true
         updateDownloadJob = viewModelScope.launch {
             while (isActive) {
                 val status = withContext(Dispatchers.IO) {
@@ -811,6 +836,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 if (status == null) {
+                    removeDownloadedUpdate(manager, downloadId)
                     downloadingUpdate = false
                     updateMessage = "The update download could not be found. Try again."
                     return@launch
@@ -824,6 +850,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                         return@launch
                     }
                     DownloadManager.STATUS_FAILED -> {
+                        removeDownloadedUpdate(manager, downloadId)
                         downloadingUpdate = false
                         updateMessage = "Download failed. Check your connection and try again."
                         return@launch
@@ -838,6 +865,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val context = getApplication<Application>()
         val apkUri = manager.getUriForDownloadedFile(id)
         if (apkUri == null) {
+            removeDownloadedUpdate(manager, id)
             updateMessage = "The downloaded APK could not be opened. Download it again."
             return
         }
@@ -846,8 +874,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             var staged: StagedInstall? = null
             try {
-                val prepared = withContext(Dispatchers.IO) { stageUpdate(manager, id, apkUri) }
-                staged = prepared
+                withContext(Dispatchers.IO) { staged = stageUpdate(manager, id, apkUri) }
+                val prepared = staged ?: error("The update installer session could not be created")
                 stopPlaybackForInstaller()
                 updateMessage = "Playback is paused while Android installs the update. Follow the installer prompts."
                 val callback = Intent(context, UpdateInstallReceiver::class.java)
@@ -861,14 +889,25 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 prepared.installer.openSession(prepared.sessionId).use { it.commit(pending.intentSender) }
                 staged = null // PackageInstaller owns the committed session.
+                // PackageInstaller has copied the APK into its private session.
+                // Remove DownloadManager's copy now, even if the installer UI is pending.
+                removeDownloadedUpdate(manager, id)
             } catch (e: Exception) {
                 staged?.let { runCatching { it.installer.abandonSession(it.sessionId) } }
+                removeDownloadedUpdate(manager, id)
                 updateMessage = "Android couldn’t install this update: ${e.message ?: "try downloading it again"}."
             }
         }
     }
 
-    private fun stageUpdate(manager: DownloadManager, id: Long, apkUri: Uri): StagedInstall {
+    private fun removeDownloadedUpdate(manager: DownloadManager, id: Long) {
+        runCatching { manager.remove(id) }
+        if (updateDownloadId == id) updateDownloadId = -1L
+        getApplication<Application>().getSharedPreferences("melora_settings", Context.MODE_PRIVATE)
+            .edit().remove(UPDATE_DOWNLOAD_ID_KEY).apply()
+    }
+
+    private suspend fun stageUpdate(manager: DownloadManager, id: Long, apkUri: Uri): StagedInstall {
         val context = getApplication<Application>()
         val size = manager.query(DownloadManager.Query().setFilterById(id)).use { cursor ->
             if (cursor != null && cursor.moveToFirst()) {
@@ -891,6 +930,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                         val buffer = ByteArray(64 * 1024)
                         var copied = 0L
                         while (true) {
+                            currentCoroutineContext().ensureActive()
                             val count = source.read(buffer)
                             if (count < 0) break
                             copied += count
@@ -943,6 +983,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val MAX_UPDATE_APK_BYTES = 150L * 1024L * 1024L
         const val MAX_LIBRARY_IMPORT_CHARS = 8 * 1024 * 1024
+        const val MAX_LYRICS_CACHE_SIZE = 32
+        const val MAX_RECENT_TRACKS = 500
+        const val UPDATE_DOWNLOAD_ID_KEY = "update_download_id"
         const val LYRICS_USER_AGENT = "Melora-inHand Android music player"
     }
 
@@ -1109,14 +1152,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             require(root.optInt("formatVersion", 1) in 1..2) { "Unsupported library file version" }
             val importedLikes = decodeTracks(root.optJSONArray("liked")?.toString())
             val importedPlaylists = decodePlaylists(root.optJSONObject("playlists"))
-            val importedRecent = decodeTracks(root.optJSONArray("recent")?.toString())
+            val importedRecent = decodeTracks(root.optJSONArray("recent")?.toString()).take(MAX_RECENT_TRACKS)
             val importedLocal = decodeTracks(root.optJSONArray("local")?.toString())
             likedTracks = importedLikes
             playlists = importedPlaylists
             recentTracks = importedRecent
             localTracks = importedLocal
-            recentlyPlayedIds.clear()
-            recentlyPlayedIds.addAll(importedRecent.map { it.id })
             saveLibrary()
             message = "Library imported"
         }.onFailure { message = "Could not import library: ${it.message ?: "invalid file"}" }
@@ -1208,8 +1249,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 val root = JSONObject(data.openRead().bufferedReader().use { it.readText() })
                 likedTracks = decodeTracks(root.optJSONArray("liked")?.toString())
                 playlists = decodePlaylists(root.optJSONObject("playlists"))
-                recentTracks = decodeTracks(root.optJSONArray("recent")?.toString())
+                val savedRecent = decodeTracks(root.optJSONArray("recent")?.toString())
+                recentTracks = savedRecent.take(MAX_RECENT_TRACKS)
                 localTracks = decodeTracks(root.optJSONArray("local")?.toString())
+                if (savedRecent.size > MAX_RECENT_TRACKS) saveLibrary()
             }.onFailure { libraryStorageError = "Saved library could not be read. The file was kept so it can be recovered." }
             return
         }
@@ -1320,7 +1363,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         cancelAutoplayRequest()
         val generation = autoplayGeneration
         val currentItem = controller?.currentMediaItem?.takeIf { it.mediaId == videoId }
-        val excludedIds = recentlyPlayedIds.toMutableSet().apply {
+        val excludedIds = recentTracks.mapTo(mutableSetOf()) { it.id }.apply {
             add(videoId)
             controller?.let { player ->
                 repeat(player.mediaItemCount) { index -> add(player.getMediaItemAt(index).mediaId) }
@@ -1445,9 +1488,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         player.currentMediaItemIndex >= 0 && player.currentMediaItemIndex < player.mediaItemCount - 1
 
     private fun rememberRecentlyPlayed(track: TrackInfo) {
-        recentlyPlayedIds.remove(track.id)
-        recentlyPlayedIds.add(track.id)
-        recentTracks = listOf(track) + recentTracks.filterNot { it.id == track.id }
+        recentTracks = (listOf(track) + recentTracks.filterNot { it.id == track.id }).take(MAX_RECENT_TRACKS)
         saveLibrary()
     }
 
@@ -1463,24 +1504,42 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun playNext(t: TrackInfo) {
         val c = controller ?: return
-        if (c.mediaItemCount == 0) play(t) else {
-            val index = (c.currentMediaItemIndex + 1 + if (autoplayEnabled) priorityQueueIds.size else 0).coerceAtMost(c.mediaItemCount)
-            c.addMediaItem(index, t.toItem())
-            if (autoplayEnabled) priorityQueueIds.add(t.id)
+        if (c.mediaItemCount == 0) {
+            play(t)
+            return
         }
+        autoplayEnabled = true
+        c.addMediaItem(playNextInsertionIndex(c), t.toItem())
+        priorityQueueIds.add(t.id)
     }
 
     fun enqueue(t: TrackInfo) {
         val c = controller ?: return
         if (c.mediaItemCount == 0) {
             play(t)
-        } else if (autoplayEnabled) {
-            val index = (c.currentMediaItemIndex + 1 + priorityQueueIds.size).coerceAtMost(c.mediaItemCount)
-            c.addMediaItem(index, t.toItem())
-            priorityQueueIds.add(t.id)
         } else {
-            c.addMediaItem(t.toItem())
+            // Adding a manual item should extend a single-track or playlist
+            // session with autoplay once the user's queue has finished.
+            autoplayEnabled = true
+            val candidateIndex = autoplayCandidate?.id?.let { candidateId ->
+                (c.currentMediaItemIndex + 1 until c.mediaItemCount)
+                    .firstOrNull { c.getMediaItemAt(it).mediaId == candidateId }
+            } ?: c.mediaItemCount
+            c.addMediaItem(candidateIndex, t.toItem())
         }
+    }
+
+    private fun playNextInsertionIndex(player: Player): Int {
+        val firstUpcomingIndex = (player.currentMediaItemIndex + 1).coerceAtLeast(0)
+        val candidateId = autoplayCandidate?.id
+        val candidateIndex = if (candidateId == null) player.mediaItemCount else {
+            (firstUpcomingIndex until player.mediaItemCount)
+                .firstOrNull { player.getMediaItemAt(it).mediaId == candidateId }
+                ?: player.mediaItemCount
+        }
+        val lastPriorityIndex = (firstUpcomingIndex until candidateIndex)
+            .lastOrNull { player.getMediaItemAt(it).mediaId in priorityQueueIds }
+        return (lastPriorityIndex?.plus(1) ?: firstUpcomingIndex).coerceAtMost(candidateIndex)
     }
 
     fun togglePlay() {
@@ -1576,6 +1635,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         controller?.removeListener(listener)
         controller?.release()
         controller = null
+        lyricsJob?.cancel()
+        lyricsCache.clear()
     }
 }
 
