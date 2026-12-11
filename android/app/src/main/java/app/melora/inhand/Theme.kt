@@ -22,13 +22,19 @@ val MeloraAccentOptions = listOf(
 fun MeloraTheme(accent: Color, content: @Composable () -> Unit) {
     val scheme = darkColorScheme(
         primary = accent,
-        onPrimary = Color.White,
-        background = Color(0xFF0E0E12),
-        onBackground = Color(0xFFF2F2F5),
-        surface = Color(0xFF16161C),
-        onSurface = Color(0xFFF2F2F5),
-        surfaceVariant = Color(0xFF22222A),
-        onSurfaceVariant = Color(0xFFA6A6B3),
+        onPrimary = inkOnAccent(accent),
+        primaryContainer = androidx.compose.ui.graphics.lerp(Color(0xFF24222A), accent, 0.23f),
+        onPrimaryContainer = Color(0xFFFFF5FD),
+        background = Color(0xFF101116),
+        onBackground = Color(0xFFF6F2F7),
+        surface = Color(0xFF191A21),
+        onSurface = Color(0xFFF6F2F7),
+        surfaceVariant = Color(0xFF24252F),
+        onSurfaceVariant = Color(0xFFC5BFCD),
+        surfaceContainer = Color(0xFF1E1F28),
+        surfaceContainerHigh = Color(0xFF262731),
+        outline = Color(0xFF8A8594),
+        outlineVariant = Color(0xFF484451),
     )
     MaterialTheme(colorScheme = scheme, content = content)
 }
