@@ -4,6 +4,8 @@ Melora for Android: a fast, simple music player that searches and streams throug
 
 > Version 0.1.8. Search, streaming, local audio, library backups, background playback, Android Auto browsing, synced lyrics and in-app update notices are available; see [Status](#status).
 
+See the [changelog](CHANGELOG.md) for preview changes and install details.
+
 ## How it is built
 
 ```

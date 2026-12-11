@@ -65,8 +65,6 @@ data class PlaybackDiagnostic(
 
 data class AudioOutputDevice(val id: Int, val name: String)
 
-data class LyricLine(val positionMs: Long?, val text: String)
-
 data class TrackLyrics(
     val trackId: String,
     val lines: List<LyricLine>,
@@ -715,31 +713,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private fun parseLyricsResult(track: TrackInfo, record: JSONObject): TrackLyrics? {
         if (record.optBoolean("instrumental")) return TrackLyrics(track.id, emptyList(), false, isInstrumental = true)
         val syncedText = record.optString("syncedLyrics").takeIf(String::isNotBlank)
-        val plainText = record.optString("plainLyrics").takeIf(String::isNotBlank)
-        val synced = syncedText != null
-        val source = syncedText ?: plainText ?: return null
-        val timestamp = Regex("\\[(\\d{1,2}):(\\d{2})(?:[.:](\\d{1,3}))?]")
-        val lines = source.lineSequence().flatMap { line ->
-            val matches = timestamp.findAll(line).toList()
-            if (matches.isEmpty()) {
-                val text = line.trim()
-                if (text.isBlank() || text.startsWith("[")) emptySequence()
-                else sequenceOf(LyricLine(null, text))
-            } else {
-                val text = line.substring(matches.last().range.last + 1).trim()
-                if (text.isBlank()) emptySequence()
-                else matches.asSequence().map { match ->
-                    val minutes = match.groupValues[1].toLong()
-                    val seconds = match.groupValues[2].toLong()
-                    val fraction = match.groupValues[3].takeIf(String::isNotBlank)
-                        ?.padEnd(3, '0')?.take(3)?.toLong() ?: 0L
-                    LyricLine((minutes * 60L + seconds) * 1_000L + fraction, text)
-                }
-            }
-        }.toList().let { parsed ->
-            if (synced) parsed.sortedBy { it.positionMs } else parsed
-        }
-        return TrackLyrics(track.id, lines, synced)
+        val timed = syncedText?.let(::parseTimedLyrics).orEmpty()
+        if (timed.isNotEmpty()) return TrackLyrics(track.id, timed, isSynced = true)
+        val plainText = record.optString("plainLyrics").takeIf(String::isNotBlank) ?: return null
+        val lines = plainText.lineSequence().map(String::trim).filter(String::isNotBlank)
+            .map { LyricLine(null, it) }.toList()
+        return TrackLyrics(track.id, lines, isSynced = false)
     }
 
     private fun normalizeLyricsText(value: String): String = value.lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")

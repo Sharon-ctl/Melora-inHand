@@ -15,6 +15,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -25,6 +26,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -40,12 +42,16 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
@@ -56,6 +62,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.VolumeDown
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Check
@@ -77,10 +86,8 @@ import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.VolumeDown
-import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.SpeakerGroup
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -88,6 +95,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -104,6 +112,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -124,6 +134,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
@@ -133,6 +144,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -140,6 +153,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.media3.common.Player
@@ -165,6 +179,8 @@ fun MeloraRoot(vm: PlayerViewModel) {
     var focusUpdateSettings by rememberSaveable { mutableStateOf(false) }
     var libraryRoute by rememberSaveable { mutableStateOf("library") }
     var selectedPlaylist by rememberSaveable { mutableStateOf("") }
+    val artworkUrl = vm.current?.mediaMetadata?.artworkUri?.toString()
+    val artworkAccent = rememberArtworkAccent(artworkUrl, vm.accentColor)
     val snackbar = remember { SnackbarHostState() }
     val pageStateHolder = rememberSaveableStateHolder()
     val destination = when (tab) {
@@ -189,9 +205,9 @@ fun MeloraRoot(vm: PlayerViewModel) {
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
-                Column {
-                    if (vm.current != null) MiniPlayer(vm) { expanded = true }
-                    MainNavigation(tab) {
+                Column(Modifier.navigationBarsPadding()) {
+                    if (vm.current != null) MiniPlayer(vm, artworkAccent) { expanded = true }
+                    MainNavigation(tab, artworkAccent) {
                         tab = it
                         if (it == 0) vm.clearSearch()
                         if (it == 1) libraryRoute = "library"
@@ -269,7 +285,7 @@ fun MeloraRoot(vm: PlayerViewModel) {
             enter = fadeIn(tween(MeloraMotion.STANDARD_MS)) + slideInVertically(tween(MeloraMotion.PANEL_MS)) { it / 3 },
             exit = fadeOut(tween(MeloraMotion.FAST_MS)) + slideOutVertically(tween(MeloraMotion.STANDARD_MS)) { it / 3 },
         ) {
-            NowPlaying(vm) { expanded = false }
+            NowPlaying(vm, artworkAccent) { expanded = false }
         }
     }
 }
@@ -277,11 +293,25 @@ fun MeloraRoot(vm: PlayerViewModel) {
 // ------------------------------------------------------- home and library
 
 @Composable
-private fun MainNavigation(selected: Int, onSelect: (Int) -> Unit) {
-    NavigationBar(containerColor = Color(0xE6101016), tonalElevation = 0.dp) {
-        NavigationBarItem(selected == 0, { onSelect(0) }, icon = { Icon(Icons.Filled.Home, null) }, label = { Text("Home") })
-        NavigationBarItem(selected == 1, { onSelect(1) }, icon = { Icon(Icons.Filled.LibraryMusic, null) }, label = { Text("Library") })
-        NavigationBarItem(selected == 2, { onSelect(2) }, icon = { Icon(Icons.Filled.Settings, null) }, label = { Text("Settings") })
+private fun MainNavigation(selected: Int, accent: Color, onSelect: (Int) -> Unit) {
+    GlassPanel(accent, Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 8.dp), corner = 32.dp) {
+        val colors = NavigationBarItemDefaults.colors(
+            selectedIconColor = accent,
+            selectedTextColor = accent,
+            indicatorColor = accent.copy(alpha = 0.17f),
+            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        NavigationBar(
+            modifier = Modifier.height(68.dp),
+            containerColor = Color.Transparent,
+            tonalElevation = 0.dp,
+            windowInsets = WindowInsets(0, 0, 0, 0),
+        ) {
+            NavigationBarItem(selected == 0, { onSelect(0) }, icon = { Icon(Icons.Filled.Home, null) }, label = { Text("Home") }, colors = colors)
+            NavigationBarItem(selected == 1, { onSelect(1) }, icon = { Icon(Icons.Filled.LibraryMusic, null) }, label = { Text("Library") }, colors = colors)
+            NavigationBarItem(selected == 2, { onSelect(2) }, icon = { Icon(Icons.Filled.Settings, null) }, label = { Text("Settings") }, colors = colors)
+        }
     }
 }
 
@@ -339,7 +369,7 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
     )
     if (showRecent) AlertDialog(
         onDismissRequest = { showRecent = false },
-        title = { Text("Recent songs listened") },
+        title = { Text("Listening history") },
         text = {
             if (vm.recentTracks.isEmpty()) {
                 Text("Songs you play will appear here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -364,7 +394,7 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Melora", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Text("Melora", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                 }
                 Surface(
                     shape = RoundedCornerShape(18.dp),
@@ -372,7 +402,7 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
                     modifier = Modifier.clickable { showRecent = true },
                 ) {
                     Text(
-                        "Recent songs listened",
+                        "History",
                         modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
@@ -382,15 +412,21 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
                 MeloraLogo(Modifier.size(48.dp), 16.dp)
             }
             Spacer(Modifier.height(18.dp))
-            OutlinedTextField(
+            TextField(
                 value = vm.query,
                 onValueChange = vm::onQueryChange,
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(28.dp),
                 placeholder = { Text("Search songs, artists, albums") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = { if (vm.searching) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) },
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                ),
             )
             if (vm.query.isNotBlank()) {
                 Text("Search results", Modifier.padding(top = 20.dp, bottom = 6.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -983,14 +1019,9 @@ private fun Cover(model: Any?, modifier: Modifier, corner: Dp) {
 // ------------------------------------------------------------ mini player
 
 @Composable
-private fun MiniPlayer(vm: PlayerViewModel, onOpen: () -> Unit) {
+private fun MiniPlayer(vm: PlayerViewModel, accent: Color, onOpen: () -> Unit) {
     val item = vm.current ?: return
     val md = item.mediaMetadata
-    val fraction = if (vm.durationMs > 0) {
-        (vm.positionMs.toFloat() / vm.durationMs).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
     val currentTrack = remember(item) {
         TrackInfo(
             id = item.mediaId,
@@ -1007,18 +1038,19 @@ private fun MiniPlayer(vm: PlayerViewModel, onOpen: () -> Unit) {
         MeloraMotion.PRESS_SCALE,
         label = "mini_player_press",
     )
-    Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-        color = Color.White.copy(alpha = 0.075f),
-        shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.13f)),
-        tonalElevation = 0.dp,
+    GlassPanel(
+        accent,
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+        artworkUrl = md.artworkUri?.toString(),
     ) {
         Column {
             LinearProgressIndicator(
-                progress = { fraction },
+                progress = {
+                    val duration = vm.durationMs
+                    if (duration > 0L) (vm.positionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
+                },
                 modifier = Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)),
-                color = MaterialTheme.colorScheme.primary,
+                color = accent,
                 trackColor = Color.Transparent,
             )
             Row(
@@ -1064,8 +1096,10 @@ private fun MiniPlayer(vm: PlayerViewModel, onOpen: () -> Unit) {
 
 // ------------------------------------------------------------ now playing
 
+private enum class PlayerPanel { Cover, Lyrics, Queue, Visualizer }
+
 @Composable
-private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
+private fun NowPlaying(vm: PlayerViewModel, accent: Color, onClose: () -> Unit) {
     val item = vm.current ?: return
     val md = item.mediaMetadata
     val currentTrack = remember(item) {
@@ -1077,12 +1111,12 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
             artUrl = md.artworkUri?.toString().orEmpty(),
         )
     }
-    var showQueue by rememberSaveable { mutableStateOf(false) }
-    var showLyrics by rememberSaveable { mutableStateOf(false) }
+    var panel by rememberSaveable { mutableStateOf(PlayerPanel.Cover) }
     var showAudioOutputs by rememberSaveable { mutableStateOf(false) }
     var showSleepTimer by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(item.mediaId, showLyrics) {
-        if (showLyrics) vm.loadLyrics(currentTrack)
+    BackHandler(panel != PlayerPanel.Cover) { panel = PlayerPanel.Cover }
+    LaunchedEffect(item.mediaId, panel) {
+        if (panel == PlayerPanel.Lyrics) vm.loadLyrics(currentTrack)
     }
 
     if (showAudioOutputs) AlertDialog(
@@ -1144,183 +1178,188 @@ private fun NowPlaying(vm: PlayerViewModel, onClose: () -> Unit) {
         },
     )
 
-    val dim = MaterialTheme.colorScheme.onSurfaceVariant
-
-    Surface(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp),
-        color = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        shape = RoundedCornerShape(32.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-    ) {
-        Column(Modifier.systemBarsPadding().padding(horizontal = 24.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) {
-                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Close")
+    val colorScheme = MaterialTheme.colorScheme.copy(
+        primary = accent,
+        onPrimary = inkOnAccent(accent),
+        onSurface = Color(0xFFFCF8FC),
+        onSurfaceVariant = Color(0xFFDED8E2),
+    )
+    MaterialTheme(colorScheme = colorScheme) {
+        Box(Modifier.fillMaxSize()) {
+            ArtworkAtmosphere(currentTrack.artUrl, accent, Modifier.fillMaxSize())
+            BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 18.dp)) {
+                val wide = maxWidth >= 560.dp && maxWidth > maxHeight
+                val activePanel: @Composable (Modifier) -> Unit = { modifier ->
+                    AnimatedContent(
+                        targetState = panel,
+                        modifier = modifier,
+                        contentAlignment = Alignment.Center,
+                        transitionSpec = {
+                            (fadeIn(tween(MeloraMotion.PANEL_MS)) + scaleIn(tween(MeloraMotion.PANEL_MS), initialScale = 0.96f)) togetherWith
+                                (fadeOut(tween(MeloraMotion.FAST_MS)) + scaleOut(tween(MeloraMotion.STANDARD_MS), targetScale = 0.98f))
+                        },
+                        label = "now playing panel",
+                    ) { visible ->
+                        when (visible) {
+                            PlayerPanel.Queue -> QueueList(vm)
+                            PlayerPanel.Lyrics -> LyricsPanel(vm, currentTrack.id)
+                            PlayerPanel.Visualizer -> VisualizerPanel(vm.playing, accent)
+                            PlayerPanel.Cover -> PlayerArtwork(currentTrack.artUrl)
+                        }
+                    }
                 }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = { showQueue = !showQueue; showLyrics = false }) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.QueueMusic,
-                        contentDescription = "Queue",
-                        tint = if (showQueue) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    )
+                val controls: @Composable (Modifier) -> Unit = { modifier ->
+                    PlayerControls(vm, currentTrack, modifier) {
+                        vm.openAudioOutputPicker()
+                        showAudioOutputs = true
+                    }
                 }
-                IconButton(onClick = { showLyrics = !showLyrics; showQueue = false }) {
-                    Icon(
-                        Icons.Filled.ClosedCaption,
-                        contentDescription = "Lyrics",
-                        tint = if (showLyrics) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-                IconButton(onClick = { showSleepTimer = true }) {
-                    Icon(Icons.Filled.Alarm, contentDescription = "Sleep timer", tint = if (vm.sleepTimerRemainingMs > 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                }
-            }
-
-            BoxWithConstraints(
-                Modifier.weight(1f).fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                val side = minOf(maxWidth, maxHeight)
-                val panel = when {
-                    showLyrics -> "lyrics"
-                    showQueue -> "queue"
-                    else -> "cover"
-                }
-                AnimatedContent(
-                    targetState = panel,
-                    transitionSpec = {
-                        (fadeIn(tween(MeloraMotion.STANDARD_MS)) + scaleIn(tween(MeloraMotion.STANDARD_MS), initialScale = 0.97f)) togetherWith
-                            (fadeOut(tween(MeloraMotion.FAST_MS)) + scaleOut(tween(MeloraMotion.STANDARD_MS), targetScale = 0.98f))
-                    },
-                    label = "player_art_queue",
-                ) { visiblePanel ->
-                    when (visiblePanel) {
-                        "queue" -> QueueList(vm)
-                        "lyrics" -> LyricsPanel(vm, currentTrack.id)
-                        else -> Cover(md.artworkUri, Modifier.size(side), 20.dp)
+                Column(Modifier.fillMaxSize()) {
+                    GlassPanel(accent, Modifier.fillMaxWidth().padding(vertical = 8.dp), corner = 28.dp, artworkUrl = currentTrack.artUrl) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(onClick = onClose) {
+                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Close player")
+                            }
+                            Spacer(Modifier.weight(1f))
+                            val toggle: (PlayerPanel) -> Unit = { panel = if (panel == it) PlayerPanel.Cover else it }
+                            PlayerPanelButton(Icons.Filled.ClosedCaption, "Lyrics", panel == PlayerPanel.Lyrics) { toggle(PlayerPanel.Lyrics) }
+                            PlayerPanelButton(Icons.Filled.GraphicEq, "Visualizer", panel == PlayerPanel.Visualizer) { toggle(PlayerPanel.Visualizer) }
+                            PlayerPanelButton(Icons.AutoMirrored.Filled.QueueMusic, "Queue", panel == PlayerPanel.Queue) { toggle(PlayerPanel.Queue) }
+                            PlayerPanelButton(Icons.Filled.Alarm, "Sleep timer", vm.sleepTimerRemainingMs > 0L) { showSleepTimer = true }
+                        }
+                    }
+                    if (wide) {
+                        Row(
+                            Modifier.weight(1f).fillMaxWidth().padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            activePanel(Modifier.weight(1f).fillMaxHeight())
+                            controls(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()))
+                        }
+                    } else {
+                        activePanel(Modifier.weight(1f).fillMaxWidth().padding(vertical = 4.dp))
+                        controls(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp))
                     }
                 }
             }
+        }
+    }
+}
 
-            Spacer(Modifier.height(16.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    md.title?.toString().orEmpty(),
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                IconButton(onClick = { vm.toggleLiked(currentTrack) }) {
-                    AnimatedHeart(vm.isLiked(item.mediaId))
-                }
-            }
-            Text(
-                md.artist?.toString().orEmpty(),
-                style = MaterialTheme.typography.bodyLarge,
-                color = dim,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+@Composable
+private fun PlayerPanelButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    IconButton(onClick = onClick, modifier = Modifier.semantics { selected = active }) {
+        Box(
+            Modifier.size(36.dp).clip(CircleShape).background(if (active) accent.copy(alpha = 0.18f) else Color.Transparent),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = label, tint = if (active) accent else MaterialTheme.colorScheme.onSurface)
+        }
+    }
+}
+
+@Composable
+private fun PlayerArtwork(artworkUrl: String) {
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val side = minOf(maxWidth, maxHeight)
+        val shape = RoundedCornerShape(30.dp)
+        val artModifier = Modifier.size(side).clip(shape).background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, Color.White.copy(alpha = 0.22f), shape)
+        Box(artModifier, contentAlignment = Alignment.Center) {
+            Icon(
+                Icons.Filled.MusicNote,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(68.dp),
             )
+            if (artworkUrl.isNotBlank()) {
+                AsyncImage(artworkUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
+        }
+    }
+}
 
+@Composable
+private fun PlayerControls(vm: PlayerViewModel, track: TrackInfo, modifier: Modifier, openOutputs: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val dim = scheme.onSurfaceVariant
+    val playRadius by animateDpAsState(if (vm.playing) 19.dp else 28.dp, tween(220), label = "play button shape")
+    val canGoPrevious by remember(vm) { derivedStateOf { vm.canGoPrevious } }
+    GlassPanel(scheme.primary, modifier, corner = 30.dp) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(track.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(track.artist, style = MaterialTheme.typography.bodyMedium, color = dim,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconButton(onClick = { vm.toggleLiked(track) }) { AnimatedHeart(vm.isLiked(track.id)) }
+            }
             PlaybackProgress(vm, dim)
-
             Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
+                Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                IconButton(onClick = vm::toggleShuffle) {
+                    Icon(painterResource(R.drawable.ic_melora_shuffle), "Shuffle", tint = if (vm.shuffle) scheme.primary else dim)
+                }
+                IconButton(onClick = vm::previous, enabled = canGoPrevious) {
+                    Icon(painterResource(R.drawable.ic_melora_skip_previous), "Previous", Modifier.size(30.dp),
+                        tint = if (canGoPrevious) scheme.onSurface else dim.copy(alpha = 0.38f))
+                }
+                FilledIconButton(
+                    onClick = vm::togglePlay,
+                    modifier = Modifier.size(width = 64.dp, height = 56.dp),
+                    shape = RoundedCornerShape(playRadius),
+                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = scheme.primary, contentColor = scheme.onPrimary),
+                ) {
+                    if (vm.buffering) CircularProgressIndicator(Modifier.size(24.dp), color = scheme.onPrimary, strokeWidth = 3.dp)
+                    else Icon(
+                        painterResource(if (vm.playing) R.drawable.ic_melora_pause else R.drawable.ic_melora_play_arrow),
+                        if (vm.playing) "Pause" else "Play",
+                        Modifier.size(34.dp),
+                    )
+                }
+                IconButton(onClick = vm::next) {
+                    Icon(painterResource(R.drawable.ic_melora_skip_next), "Next", Modifier.size(30.dp))
+                }
+                IconButton(onClick = vm::cycleRepeat) {
+                    Icon(
+                        if (vm.repeatMode == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                        "Repeat",
+                        tint = if (vm.repeatMode != Player.REPEAT_MODE_OFF) scheme.primary else dim,
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = {
                     vm.updatePlayerVolume(if (vm.volume > 0f) 0f else 0.8f)
                     vm.persistVolume()
                 }) {
                     Icon(
                         when {
-                            vm.volume <= 0f -> Icons.Filled.VolumeOff
-                            vm.volume < 0.67f -> Icons.Filled.VolumeDown
-                            else -> Icons.Filled.VolumeUp
+                            vm.volume <= 0f -> Icons.AutoMirrored.Filled.VolumeOff
+                            vm.volume < 0.67f -> Icons.AutoMirrored.Filled.VolumeDown
+                            else -> Icons.AutoMirrored.Filled.VolumeUp
                         },
-                        contentDescription = when {
-                            vm.volume <= 0f -> "Unmute"
-                            vm.volume < 0.34f -> "Low volume"
-                            vm.volume < 0.67f -> "Medium volume"
-                            else -> "High volume"
-                        },
+                        if (vm.volume <= 0f) "Unmute" else "Mute",
                         tint = dim,
                     )
                 }
-                MeloraSlider(
-                    value = vm.volume,
-                    onValueChange = vm::updatePlayerVolume,
-                    onValueChangeFinished = vm::persistVolume,
-                    modifier = Modifier.width(76.dp),
-                    accent = MaterialTheme.colorScheme.primary,
-                    thumbDiameter = 10.dp,
-                )
-                IconButton(onClick = { vm.openAudioOutputPicker(); showAudioOutputs = true }) {
-                    Icon(Icons.Filled.SpeakerGroup, contentDescription = "Show available audio devices", tint = dim)
-                }
-            }
-
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = vm::toggleShuffle) {
-                    Icon(
-                        painterResource(R.drawable.ic_melora_shuffle),
-                        contentDescription = "Shuffle",
-                        tint = if (vm.shuffle) MaterialTheme.colorScheme.primary else dim,
-                    )
-                }
-                IconButton(onClick = vm::previous, enabled = vm.canGoPrevious) {
-                    Icon(
-                        painterResource(R.drawable.ic_melora_skip_previous),
-                        contentDescription = "Previous",
-                        modifier = Modifier.size(36.dp),
-                        tint = if (vm.canGoPrevious) MaterialTheme.colorScheme.onSurface else dim.copy(alpha = 0.38f),
-                    )
-                }
-                FilledIconButton(
-                    onClick = vm::togglePlay,
-                    modifier = Modifier.size(72.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = Color.White,
-                    ),
-                ) {
-                    if (vm.buffering) {
-                        CircularProgressIndicator(
-                            Modifier.size(28.dp),
-                            color = Color.White,
-                            strokeWidth = 3.dp,
-                        )
-                    } else {
-                        Icon(
-                            painterResource(if (vm.playing) R.drawable.ic_melora_pause else R.drawable.ic_melora_play_arrow),
-                            contentDescription = if (vm.playing) "Pause" else "Play",
-                            modifier = Modifier.size(40.dp),
-                        )
-                    }
-                }
-                IconButton(onClick = vm::next) {
-                    Icon(
-                        painterResource(R.drawable.ic_melora_skip_next),
-                        contentDescription = "Next",
-                        modifier = Modifier.size(36.dp),
-                    )
-                }
-                IconButton(onClick = vm::cycleRepeat) {
-                    Icon(
-                        if (vm.repeatMode == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
-                        contentDescription = "Repeat",
-                        tint = if (vm.repeatMode != Player.REPEAT_MODE_OFF) MaterialTheme.colorScheme.primary else dim,
-                    )
-                }
+                MeloraSlider(vm.volume, vm::updatePlayerVolume, vm::persistVolume, Modifier.weight(1f), scheme.primary, 10.dp)
+                IconButton(onClick = openOutputs) { Icon(Icons.Filled.SpeakerGroup, "Audio output", tint = dim) }
             }
         }
     }
@@ -1331,52 +1370,43 @@ private fun LyricsPanel(vm: PlayerViewModel, trackId: String) {
     val trackLyrics = vm.lyrics?.takeIf { it.trackId == trackId }
     val lines = trackLyrics?.lines.orEmpty()
     val listState = rememberLazyListState()
+    val dragging by listState.interactionSource.collectIsDraggedAsState()
     val activeIndex by remember(trackLyrics) {
         derivedStateOf {
             if (trackLyrics?.isSynced != true) -1
             else lines.indexOfLast { it.positionMs != null && it.positionMs <= vm.positionMs }
         }
     }
+    val scrollOffset = with(LocalDensity.current) { 58.dp.roundToPx() }
     LaunchedEffect(trackId, activeIndex) {
-        if (activeIndex >= 0) listState.animateScrollToItem(activeIndex, scrollOffset = -120)
+        if (activeIndex >= 0 && !dragging) listState.animateScrollToItem(activeIndex, scrollOffset = -scrollOffset)
     }
-
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        shape = RoundedCornerShape(24.dp),
-        color = Color.White.copy(alpha = 0.045f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-    ) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp)) {
-            when {
-                vm.lyricsLoading -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                }
-                trackLyrics?.isInstrumental == true -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text("Instrumental track", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                lines.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text(
-                        vm.lyricsMessage.ifBlank { "Open Lyrics to find this song’s words." },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                        textAlign = TextAlign.Center,
+    GlassPanel(MaterialTheme.colorScheme.primary, Modifier.fillMaxSize(), corner = 30.dp) {
+        when {
+            vm.lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+            lines.isEmpty() -> Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+                val message = if (trackLyrics?.isInstrumental == true) "Instrumental track"
+                else vm.lyricsMessage.ifBlank { "Lyrics aren’t available for this song." }
+                Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            }
+            else -> LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                state = listState,
+                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 58.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                itemsIndexed(lines, key = { index, _ -> "$trackId-lyric-$index" }) { index, line ->
+                    LyricLineText(
+                        line = line,
+                        active = index == activeIndex,
+                        passed = index < activeIndex,
+                        synced = trackLyrics?.isSynced == true,
+                        position = { vm.positionMs },
+                        nextStart = lines.getOrNull(index + 1)?.positionMs,
+                        onClick = line.positionMs?.let { start -> ({ vm.seekTo(start) }) },
                     )
-                }
-                else -> LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    state = listState,
-                    contentPadding = PaddingValues(vertical = 100.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                ) {
-                    itemsIndexed(lines, key = { index, _ -> "$trackId-lyric-$index" }) { index, line ->
-                        LyricLineText(
-                            line.text,
-                            active = index == activeIndex,
-                            onClick = line.positionMs?.let { position -> ({ vm.seekTo(position) }) },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
                 }
             }
         }
@@ -1384,27 +1414,75 @@ private fun LyricsPanel(vm: PlayerViewModel, trackId: String) {
 }
 
 @Composable
-private fun LyricLineText(text: String, active: Boolean, onClick: (() -> Unit)?, modifier: Modifier = Modifier) {
+private fun LyricLineText(
+    line: LyricLine,
+    active: Boolean,
+    passed: Boolean,
+    synced: Boolean,
+    position: () -> Long,
+    nextStart: Long?,
+    onClick: (() -> Unit)?,
+) {
+    val colors = MaterialTheme.colorScheme
     val color by androidx.compose.animation.animateColorAsState(
-        targetValue = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = tween(MeloraMotion.STANDARD_MS),
-        label = "active_lyric_color",
+        targetValue = when {
+            active || !synced -> colors.onSurface
+            passed -> colors.onSurfaceVariant.copy(alpha = 0.62f)
+            else -> colors.onSurfaceVariant.copy(alpha = 0.80f)
+        },
+        animationSpec = tween(260),
+        label = "lyric emphasis",
     )
-    val scale by animateFloatAsState(
-        targetValue = if (active) 1.025f else 1f,
-        animationSpec = MeloraMotion.PRESS_SCALE,
-        label = "active_lyric_scale",
-    )
-    Text(
-        text,
-        modifier = modifier
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clickable(enabled = onClick != null) { onClick?.invoke() },
-        color = color,
-        style = MaterialTheme.typography.bodyLarge,
-        fontWeight = FontWeight.Medium,
-        textAlign = TextAlign.Center,
-    )
+    val scale by animateFloatAsState(if (active) 1f else 0.94f, MeloraMotion.PRESS_SCALE, label = "lyric scale")
+    val activeWord by remember(line, active) {
+        derivedStateOf { if (active) line.words.indexOfLast { it.positionMs <= position() } else -1 }
+    }
+    val text = remember(line, active, activeWord, colors.primary, colors.onSurfaceVariant) {
+        buildAnnotatedString {
+            append(line.text)
+            if (active && line.words.isNotEmpty()) {
+                line.words.forEachIndexed { index, word ->
+                    val wordColor = when {
+                        index == activeWord -> colors.primary
+                        index < activeWord -> colors.onSurface
+                        else -> colors.onSurfaceVariant.copy(alpha = 0.78f)
+                    }
+                    addStyle(SpanStyle(color = wordColor), word.start, word.end)
+                }
+            }
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val indicator by animateFloatAsState(if (active) 1f else 0f, tween(220), label = "active lyric marker")
+        Canvas(Modifier.width(3.dp).height(23.dp).clip(CircleShape)) {
+            val start = line.positionMs
+            val end = nextStart
+            drawRect(colors.primary.copy(alpha = 0.24f * indicator))
+            if (active && start != null && end != null && end > start) {
+                val progress = ((position() - start).toFloat() / (end - start)).coerceIn(0f, 1f)
+                drawRect(colors.primary.copy(alpha = indicator), size = size.copy(height = size.height * progress))
+            } else {
+                drawRect(colors.primary.copy(alpha = indicator))
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text,
+            modifier = Modifier.graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin(0f, 0.5f)
+            },
+            color = color,
+            style = if (synced) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
+            fontWeight = if (synced) FontWeight.Bold else FontWeight.Medium,
+        )
+    }
 }
 
 @Composable
