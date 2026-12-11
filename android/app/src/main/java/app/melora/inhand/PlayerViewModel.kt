@@ -553,7 +553,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             .edit().putInt("accent_color", index).apply()
     }
 
-    fun setPlaybackSpeed(speed: Float) {
+    fun applyPlaybackSpeed(speed: Float) {
         val normalized = speed.coerceIn(0.5f, 2f)
         playbackSpeed = normalized
         getApplication<Application>().getSharedPreferences("melora_settings", Context.MODE_PRIVATE)
