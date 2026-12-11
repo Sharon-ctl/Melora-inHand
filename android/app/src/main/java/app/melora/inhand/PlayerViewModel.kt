@@ -1326,11 +1326,19 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 repeat(player.mediaItemCount) { index -> add(player.getMediaItemAt(index).mediaId) }
             }
         }
+        val excludedSongs = recentTracks.mapNotNullTo(mutableSetOf(), ::autoplayTrackKey).apply {
+            currentItem?.toTrackInfo()?.let { autoplayTrackKey(it)?.let(::add) }
+            controller?.let { player ->
+                repeat(player.mediaItemCount) { index ->
+                    player.getMediaItemAt(index).toTrackInfo()?.let { autoplayTrackKey(it)?.let(::add) }
+                }
+            }
+        }
         autoplayRequestForId = videoId
         autoplayJob = viewModelScope.launch {
             try {
                 val next = withContext(Dispatchers.IO) {
-                    findFreshAutoplayCandidate(videoId, currentItem, excludedIds)
+                    findFreshAutoplayCandidate(videoId, currentItem, excludedIds, excludedSongs)
                 }
                 val c = controller ?: return@launch
                 if (generation == autoplayGeneration && autoplayEnabled && c.currentMediaItem?.mediaId == videoId) {
@@ -1340,6 +1348,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                         startAutoplayTrack(c, videoId, next, requireEnded = false)
                     } else if (next != null && c.playbackState == Player.STATE_ENDED && !hasQueuedNextItem(c)) {
                         startAutoplayTrack(c, videoId, next, requireEnded = true)
+                    } else if (next != null && !hasQueuedNextItem(c)) {
+                        // Put the prefetched item in the real Media3 timeline so
+                        // Android enables Next in the notification and lock screen.
+                        c.addMediaItem(next.toItem())
                     } else if (next == null && autoplaySkipRequestedForId == videoId) {
                         autoplaySkipRequestedForId = null
                     }
@@ -1369,8 +1381,10 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         videoId: String,
         currentItem: MediaItem?,
         excludedIds: Set<String>,
+        excludedSongs: Set<String>,
     ): TrackInfo? {
-        fun fresh(track: TrackInfo) = track.id != videoId && track.id !in excludedIds
+        fun fresh(track: TrackInfo) = track.id != videoId && track.id !in excludedIds &&
+            autoplayTrackKey(track)?.let { it !in excludedSongs } != false
         fun choose(tracks: List<TrackInfo>) = tracks.firstOrNull(::fresh)
 
         val upNext = try {
@@ -1400,6 +1414,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             choose(results)?.let { return it }
         }
         return null
+    }
+
+    private fun autoplayTrackKey(track: TrackInfo): String? {
+        val title = track.title.lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
+        val artist = track.artist.lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
+        return title.takeIf(String::isNotBlank)?.let { "$it|$artist" }
     }
 
     private fun startAutoplayTrack(
@@ -1518,6 +1538,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val removedId = c.getMediaItemAt(index).mediaId
         c.removeMediaItem(index)
         priorityQueueIds.remove(removedId)
+        if (autoplayCandidate?.id == removedId) {
+            autoplayCandidate = null
+            autoplayCandidateForId = null
+            c.currentMediaItem?.mediaId?.let(::prefetchAutoplay)
+        }
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
