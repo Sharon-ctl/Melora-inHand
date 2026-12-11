@@ -6,6 +6,12 @@ Melora for Android: a fast, simple music player that searches and streams throug
 
 See the [changelog](CHANGELOG.md) for preview changes and install details.
 
+## Download safety
+
+The official APK is published on [GitHub Releases](https://github.com/Sharon-ctl/Melora-inHand/releases/latest). Each release includes a SHA-256 checksum and APK signing-certificate details so users can check that the APK is intact and signed by the expected release key. Play Protect may still ask to scan a new APK installed outside Google Play; keep Play Protect enabled and use its scan option. Melora cannot dismiss or override that system warning. Google also offers developer identity verification for apps distributed outside Play; the publisher must complete that registration for the app package and signing key before Android can associate sideloaded installs with a verified publisher.
+
+To verify the downloaded file on Linux or macOS, download both `Melora-inHand.apk` and `Melora-inHand.apk.sha256` from the same release and run `sha256sum -c Melora-inHand.apk.sha256` in that directory. The signature details are in `APK-SIGNATURE.txt`.
+
 ## How it is built
 
 ```

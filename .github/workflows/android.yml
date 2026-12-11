@@ -89,14 +89,27 @@ jobs:
       - name: Name the APK
         run: cp android/app/build/outputs/apk/release/app-release.apk Melora-inHand.apk
 
+      - name: Create APK verification files
+        run: |
+          sha256sum Melora-inHand.apk > Melora-inHand.apk.sha256
+          apksigner_path="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$apksigner_path"
+          "$apksigner_path" verify --verbose --print-certs Melora-inHand.apk > APK-SIGNATURE.txt
+
       - uses: actions/upload-artifact@v4
         with:
           name: Melora-inHand-apk
-          path: Melora-inHand.apk
+          path: |
+            Melora-inHand.apk
+            Melora-inHand.apk.sha256
+            APK-SIGNATURE.txt
 
       - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: Melora-inHand.apk
+          files: |
+            Melora-inHand.apk
+            Melora-inHand.apk.sha256
+            APK-SIGNATURE.txt
           overwrite_files: true

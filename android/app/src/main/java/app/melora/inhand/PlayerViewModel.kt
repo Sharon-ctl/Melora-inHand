@@ -1470,7 +1470,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             .replace(Regex("\\((official\\s*)?(audio|video|lyrics?|visuali[sz]er|remaster(ed)?[^)]*)\\)"), "")
             .replace(Regex("[^\\p{L}\\p{N}]"), "")
         val title = normalize(track.title)
-        val artist = normalize(track.artist.substringBefore(Regex("\\b(feat(uring)?|ft)\\b", RegexOption.IGNORE_CASE)))
+        val artist = normalize(track.artist.replace(Regex("\\b(feat(uring)?|ft)\\b.*$", RegexOption.IGNORE_CASE), ""))
         return title.takeIf(String::isNotBlank)?.let { "$it|$artist" }
     }
 

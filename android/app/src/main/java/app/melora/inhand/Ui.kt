@@ -693,9 +693,10 @@ private fun LibraryScreen(
 
 @Composable
 private fun SettingsScreen(vm: PlayerViewModel, modifier: Modifier = Modifier, focusUpdateSettings: Boolean = false) {
+    val context = LocalContext.current
     val settingsListState = rememberLazyListState()
     LaunchedEffect(focusUpdateSettings) {
-        if (focusUpdateSettings) settingsListState.animateScrollToItem(4)
+        if (focusUpdateSettings) settingsListState.animateScrollToItem(5)
     }
     var pendingLibraryImport by remember { mutableStateOf<android.net.Uri?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -889,6 +890,22 @@ private fun SettingsScreen(vm: PlayerViewModel, modifier: Modifier = Modifier, f
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+        }
+        item {
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp)) {
+                    Text("Installing safely", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Download Melora only from its official GitHub releases. Each release includes a SHA-256 checksum and APK signing certificate details. Play Protect can still ask to scan apps installed outside Google Play; keep it enabled and scan the APK if prompted.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = {
+                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/Sharon-ctl/Melora-inHand/releases/latest")))
+                    }) { Text("Open official releases") }
                 }
             }
         }

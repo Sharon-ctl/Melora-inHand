@@ -10,6 +10,7 @@
 - Strengthened autoplay duplicate avoidance across a playback session and normalized common title variants.
 - Selects the highest-bitrate compatible AAC stream returned by the source.
 - Confirmed Android Auto Backup includes the saved library, history, playback position, and settings; added clearer uninstall backup guidance.
+- Added a download safety guide and release assets with APK SHA-256 and signing-certificate details.
 
 ### Fixed
 
@@ -17,6 +18,8 @@
 - Kept song titles and metadata legible on the new translucent card surfaces.
 
 Android controls the uninstall flow, so apps cannot display a custom “keep data?” prompt there. Android backup restores data on reinstall when enabled and available; the in-app JSON export remains the user-controlled copy.
+
+Play Protect is controlled by Google. A new APK distributed outside Google Play can still prompt users to scan it; the app cannot disable that warning. See [Download safety](README.md#download-safety) for release verification steps and the publisher-verification route.
 
 ## 0.1.8 Preview 1 (2026-12-11)
 
