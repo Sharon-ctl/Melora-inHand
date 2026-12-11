@@ -308,9 +308,9 @@ private fun MainNavigation(selected: Int, accent: Color, onSelect: (Int) -> Unit
             tonalElevation = 0.dp,
             windowInsets = WindowInsets(0, 0, 0, 0),
         ) {
-            NavigationBarItem(selected == 0, { onSelect(0) }, icon = { Icon(Icons.Filled.Home, null) }, label = { Text("Home") }, colors = colors)
-            NavigationBarItem(selected == 1, { onSelect(1) }, icon = { Icon(Icons.Filled.LibraryMusic, null) }, label = { Text("Library") }, colors = colors)
-            NavigationBarItem(selected == 2, { onSelect(2) }, icon = { Icon(Icons.Filled.Settings, null) }, label = { Text("Settings") }, colors = colors)
+            NavigationBarItem(selected == 0, { onSelect(0) }, icon = { Icon(Icons.Filled.Home, "Home") }, colors = colors)
+            NavigationBarItem(selected == 1, { onSelect(1) }, icon = { Icon(Icons.Filled.LibraryMusic, "Library") }, colors = colors)
+            NavigationBarItem(selected == 2, { onSelect(2) }, icon = { Icon(Icons.Filled.Settings, "Settings") }, colors = colors)
         }
     }
 }
@@ -398,7 +398,8 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
                 }
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+                    color = Color.White.copy(alpha = 0.07f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.13f)),
                     modifier = Modifier.clickable { showRecent = true },
                 ) {
                     Text(
@@ -412,6 +413,7 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
                 MeloraLogo(Modifier.size(48.dp), 16.dp)
             }
             Spacer(Modifier.height(18.dp))
+            GlassPanel(vm.accentColor, Modifier.fillMaxWidth(), corner = 28.dp) {
             TextField(
                 value = vm.query,
                 onValueChange = vm::onQueryChange,
@@ -422,12 +424,13 @@ private fun HomeScreen(vm: PlayerViewModel, modifier: Modifier = Modifier) {
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = { if (vm.searching) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) },
                 colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    focusedContainerColor = Color.White.copy(alpha = 0.055f),
+                    unfocusedContainerColor = Color.White.copy(alpha = 0.035f),
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent,
                 ),
             )
+            }
             if (vm.query.isNotBlank()) {
                 Text("Search results", Modifier.padding(top = 20.dp, bottom = 6.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 LazyColumn(contentPadding = PaddingValues(bottom = 12.dp)) {
@@ -524,9 +527,9 @@ private fun GlassCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = nu
                     Modifier.clickable(interactionSource = interactionSource, indication = null, onClick = cardAction)
                 } else Modifier,
             ),
-        color = Color.White.copy(alpha = 0.055f),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.68f),
         shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f)),
         tonalElevation = 0.dp,
     ) { content() }
 }
@@ -725,6 +728,24 @@ private fun SettingsScreen(vm: PlayerViewModel, modifier: Modifier = Modifier, f
         item {
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(18.dp)) {
+                    Text("Playback speed", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Adjust the playback rate. Changes apply immediately.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(10.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(0.75f, 1f, 1.25f, 1.5f, 2f).forEach { speed ->
+                            FilterChip(
+                                selected = vm.playbackSpeed == speed,
+                                onClick = { vm.setPlaybackSpeed(speed) },
+                                label = { Text(if (speed == 1f) "Normal" else "${speed}×") },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp)) {
                     Text("Library backup file", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
                     Text("Export or restore liked songs, playlists, and listening history. Local file links only work on this device.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -864,7 +885,7 @@ private fun SettingsScreen(vm: PlayerViewModel, modifier: Modifier = Modifier, f
                     Text("Library backup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Liked songs and playlists are included in Android backup and can be restored after reinstall when device backup is enabled.",
+                        "Melora saves liked songs, playlists, and listening history in Android backup. Restore depends on Android backup being enabled and available for your device. Export a library file for a copy you control before uninstalling.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -914,10 +935,12 @@ private fun TrackRow(
     Row(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.38f))
+            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f), RoundedCornerShape(18.dp))
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clickable(interactionSource = interactionSource, indication = null, onClick = onPlay)
-            .padding(vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Cover(t.artUrl, Modifier.size(52.dp), 8.dp)

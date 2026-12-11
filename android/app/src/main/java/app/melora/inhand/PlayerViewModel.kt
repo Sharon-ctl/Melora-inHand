@@ -27,6 +27,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.CancellationException
@@ -162,6 +163,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var volume by mutableFloatStateOf(1f)
         private set
+    var playbackSpeed by mutableFloatStateOf(1f)
+        private set
 
     private var controller: MediaController? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -182,6 +185,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private var autoplayCandidate: TrackInfo? = null
     private var autoplaySkipRequestedForId: String? = null
     private val priorityQueueIds = mutableListOf<String>()
+    private val autoplaySessionIds = mutableSetOf<String>()
+    private val autoplaySessionSongs = mutableSetOf<String>()
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -202,7 +207,11 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             retryingErrorForId = null
             mediaItem?.mediaId?.let { id ->
                 priorityQueueIds.remove(id)
-                mediaItem.toTrackInfo()?.let(::rememberRecentlyPlayed)
+                mediaItem.toTrackInfo()?.let {
+                    autoplaySessionIds += it.id
+                    autoplayTrackKey(it)?.let(autoplaySessionSongs::add)
+                    rememberRecentlyPlayed(it)
+                }
                 if (autoplaySkipRequestedForId != id) autoplaySkipRequestedForId = null
                 if (autoplayEnabled && autoplayCandidateForId != id && autoplayRequestForId != id) {
                     cancelAutoplayRequest()
@@ -245,6 +254,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             .getFloat("player_volume", 1f)
             .coerceIn(0f, 1f)
         volume = savedVolume
+        playbackSpeed = getApplication<Application>().getSharedPreferences("melora_settings", Context.MODE_PRIVATE)
+            .getFloat("playback_speed", 1f).coerceIn(0.5f, 2f)
         loadLibrary()
         loadPlaybackDiagnostics()
         restoreSleepTimer()
@@ -286,6 +297,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                 controller = c
                 c.addListener(listener)
                 c.volume = savedVolume
+                c.setPlaybackParameters(PlaybackParameters(playbackSpeed))
                 if (c.mediaItemCount == 0) restoreLastPlayback(c)
                 sync(c)
             },
@@ -539,6 +551,14 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         accentColorIndex = index
         getApplication<Application>().getSharedPreferences("melora_settings", Context.MODE_PRIVATE)
             .edit().putInt("accent_color", index).apply()
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val normalized = speed.coerceIn(0.5f, 2f)
+        playbackSpeed = normalized
+        getApplication<Application>().getSharedPreferences("melora_settings", Context.MODE_PRIVATE)
+            .edit().putFloat("playback_speed", normalized).apply()
+        controller?.setPlaybackParameters(PlaybackParameters(normalized))
     }
 
     fun checkForUpdates() {
@@ -1315,6 +1335,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun play(t: TrackInfo) {
         val c = controller ?: return
         autoplayEnabled = true
+        autoplaySessionIds.clear()
+        autoplaySessionSongs.clear()
         priorityQueueIds.clear()
         cancelAutoplayRequest()
         c.setMediaItem(t.toItem())
@@ -1328,6 +1350,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val c = controller ?: return
         if (tracks.isEmpty()) return
         autoplayEnabled = false
+        autoplaySessionIds.clear()
+        autoplaySessionSongs.clear()
         cancelAutoplayRequest()
         priorityQueueIds.clear()
         val items = tracks.map { it.toItem() }
@@ -1343,12 +1367,14 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         val generation = autoplayGeneration
         val currentItem = controller?.currentMediaItem?.takeIf { it.mediaId == videoId }
         val excludedIds = recentTracks.mapTo(mutableSetOf()) { it.id }.apply {
+            addAll(autoplaySessionIds)
             add(videoId)
             controller?.let { player ->
                 repeat(player.mediaItemCount) { index -> add(player.getMediaItemAt(index).mediaId) }
             }
         }
         val excludedSongs = recentTracks.mapNotNullTo(mutableSetOf(), ::autoplayTrackKey).apply {
+            addAll(autoplaySessionSongs)
             currentItem?.toTrackInfo()?.let { autoplayTrackKey(it)?.let(::add) }
             controller?.let { player ->
                 repeat(player.mediaItemCount) { index ->
@@ -1439,8 +1465,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun autoplayTrackKey(track: TrackInfo): String? {
-        val title = track.title.lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
-        val artist = track.artist.lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
+        fun normalize(value: String): String = value.lowercase()
+            .replace(Regex("\\s*[-–—]\\s*(official\\s*)?(audio|video|lyrics?|visuali[sz]er|topic)\\b.*$"), "")
+            .replace(Regex("\\((official\\s*)?(audio|video|lyrics?|visuali[sz]er|remaster(ed)?[^)]*)\\)"), "")
+            .replace(Regex("[^\\p{L}\\p{N}]"), "")
+        val title = normalize(track.title)
+        val artist = normalize(track.artist.substringBefore(Regex("\\b(feat(uring)?|ft)\\b", RegexOption.IGNORE_CASE)))
         return title.takeIf(String::isNotBlank)?.let { "$it|$artist" }
     }
 
@@ -1609,6 +1639,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         controllerFuture?.cancel(false)
         controllerFuture = null
         autoplayEnabled = false
+        autoplaySessionIds.clear()
+        autoplaySessionSongs.clear()
         cancelAutoplayRequest()
         persistCurrentPlayback()
         controller?.removeListener(listener)

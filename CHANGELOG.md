@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.0
+
+### Added
+
+- Applied a subtle glass treatment to search, song rows, Library, Settings, and the listening-history entry point.
+- Changed bottom navigation to icon-only controls with accessible names.
+- Added persisted playback speed controls (0.75× to 2×).
+- Strengthened autoplay duplicate avoidance across a playback session and normalized common title variants.
+- Selects the highest-bitrate compatible AAC stream returned by the source.
+- Confirmed Android Auto Backup includes the saved library, history, playback position, and settings; added clearer uninstall backup guidance.
+
+### Fixed
+
+- Corrected the Gradle version metadata, which still reported 0.1.8 after the repository moved to 0.1.9.
+- Kept song titles and metadata legible on the new translucent card surfaces.
+
+Android controls the uninstall flow, so apps cannot display a custom “keep data?” prompt there. Android backup restores data on reinstall when enabled and available; the in-app JSON export remains the user-controlled copy.
+
 ## 0.1.8 Preview 1 (2026-12-11)
 
 ### Changed

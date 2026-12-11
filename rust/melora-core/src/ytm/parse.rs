@@ -199,7 +199,7 @@ pub fn parse_next(v: &Value) -> Vec<Track> {
     out
 }
 
-/// Choose the audio-only MP4/AAC stream that has a plain URL.
+/// Choose the highest-bitrate audio-only MP4/AAC stream with a plain URL.
 pub fn parse_player(
     v: &Value,
     client: &'static str,
@@ -223,7 +223,7 @@ pub fn parse_player(
         .and_then(Value::as_array)
         .ok_or(YtmError::NoStream)?;
 
-    let mut best: Option<(u32, u64, &Value)> = None; // (score, bitrate, format)
+    let mut best: Option<(u64, &Value)> = None; // (bitrate, format)
     for f in formats {
         let mime = f.get("mimeType").and_then(Value::as_str).unwrap_or("");
         if !mime.starts_with("audio/mp4") {
@@ -232,20 +232,13 @@ pub fn parse_player(
         if f.get("url").and_then(Value::as_str).is_none() {
             continue; // ciphered; we deliberately don't run YouTube's JS
         }
-        let itag = f.get("itag").and_then(Value::as_u64).unwrap_or(0) as u32;
-        // Prefer the classic 128 kbps AAC (itag 140), then anything else.
-        let score = match itag {
-            140 => 3,
-            141 => 1,
-            _ => 2,
-        };
         let bitrate = f.get("bitrate").and_then(Value::as_u64).unwrap_or(0);
-        if best.map_or(true, |(s0, b0, _)| (score, bitrate) > (s0, b0)) {
-            best = Some((score, bitrate, f));
+        if best.map_or(true, |(best_bitrate, _)| bitrate > best_bitrate) {
+            best = Some((bitrate, f));
         }
     }
 
-    let (_, _, f) = best.ok_or(YtmError::NoStream)?;
+    let (_, f) = best.ok_or(YtmError::NoStream)?;
     let url = f["url"].as_str().unwrap().to_owned();
     let content_length = f
         .get("contentLength")
@@ -337,7 +330,7 @@ mod tests {
     }
 
     #[test]
-    fn player_prefers_itag_140() {
+    fn player_prefers_highest_bitrate_compatible_aac() {
         let v = json!({
           "playabilityStatus": {"status": "OK"},
           "videoDetails": {"lengthSeconds": "200"},
@@ -345,12 +338,13 @@ mod tests {
             {"itag": 251, "mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 130000, "url": "https://x/251"},
             {"itag": 139, "mimeType": "audio/mp4; codecs=\"mp4a.40.5\"", "bitrate": 48000, "url": "https://x/139", "contentLength": "1000"},
             {"itag": 140, "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 130000, "url": "https://x/140", "contentLength": "3200000"},
+            {"itag": 141, "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 256000, "url": "https://x/141", "contentLength": "6400000"},
             {"itag": 18, "mimeType": "video/mp4", "url": "https://x/18"}
           ]}
         });
         let s = parse_player(&v, "VISIONOS", "ua").unwrap();
-        assert_eq!(s.itag, 140);
-        assert_eq!(s.content_length, 3_200_000);
+        assert_eq!(s.itag, 141);
+        assert_eq!(s.content_length, 6_400_000);
         assert_eq!(s.duration, Some(200.0));
     }
 
